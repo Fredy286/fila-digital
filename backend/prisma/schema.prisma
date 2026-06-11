@@ -1,0 +1,567 @@
+// Prisma schema for Fila Digital — Sistema de Gestión de Turnos con QR
+// Famisanar Colombia
+// 
+// Este archivo define la estructura completa de la base de datos.
+// Generado: Mayo 2025
+// 
+// Para usar:
+// 1. npx prisma migrate dev --name init
+// 2. npx prisma db push (si quieres usar Prisma against existing DB)
+// 3. npx prisma generate (para generar cliente TypeScript)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS — Estados, roles, tipos
+// ============================================================================
+
+enum EstadoTurno {
+  EN_ESPERA
+  LLAMADO
+  LLEGO_MODULO
+  EN_ADMISIONES
+  REGISTRADO
+  DERIVADO_CONSULTORIO
+  LLAMADO_CONSULTORIO
+  LLEGO_CONSULTORIO
+  EN_CONSULTA
+  COMPLETADO
+  DEVUELTO_ADMISIONES
+  CANCELADO
+  NO_SHOW
+}
+
+enum TipoDocumento {
+  CC  // Cédula de Ciudadanía
+  TI  // Tarjeta de Identidad
+  CE  // Cédula de Extranjería
+  PA  // Pasaporte
+  RC  // Registro Civil
+}
+
+enum TipoPrioridad {
+  ADULTO_MAYOR
+  MATERNA
+  DISCAPACIDAD
+  NINGUNO
+}
+
+enum TipoColaTurno {
+  ADMISIONES
+  CONSULTORIO_DIRECTO
+}
+
+enum EstadoModulo {
+  ACTIVO
+  PAUSADO
+  CERRADO
+}
+
+enum RolUsuario {
+  PACIENTE
+  ADMISIONES
+  CONSULTORIO
+  COORDINADOR_SEDE
+  SUPERADMIN
+}
+
+enum EstadoUsuario {
+  ACTIVO
+  INACTIVO
+  SUSPENDIDO
+}
+
+enum TipoEventoTurno {
+  TURNO_CREADO
+  TURNO_LLAMADO
+  TURNO_LLEGADA
+  TURNO_EN_ATENCION
+  TURNO_REGISTRADO
+  TURNO_DERIVADO
+  TURNO_DEVUELTO
+  TURNO_COMPLETADO
+  TURNO_CANCELADO
+  TURNO_NO_SHOW
+  TURNO_REASIGNADO
+}
+
+enum FuenteEventoTurno {
+  SISTEMA
+  ADMISIONES
+  CONSULTORIO
+  PACIENTE
+  API_EXTERNA
+}
+
+// ============================================================================
+// ENTIDADES PRINCIPALES
+// ============================================================================
+
+/// Sede de la clínica Famisanar
+/// Una sede es una ubicación física con su propio conjunto de módulos,
+/// consultorios, configuración de horarios y usuarios asignados.
+model Sede {
+  id                    String                @id @default(cuid())
+  nombre                String                @unique
+  direccion             String?
+  ciudad                String?
+  departamento          String?
+  codigoPostal          String?
+  telefono              String?
+  email                 String?
+  
+  // Estado operativo
+  activo                Boolean               @default(true)
+  
+  // Relaciones
+  modulos               ModuloAdmision[]
+  consultorios          Consultorio[]
+  turnos                Turno[]
+  usuarios              UsuarioSedeRol[]
+  configuraciones       ConfiguracionSede[]
+  sesionesTV            SesionTV[]
+  auditLogs             AuditLog[]
+  
+  // Metadata
+  creado_en             DateTime              @default(now())
+  actualizado_en        DateTime              @updatedAt
+  
+  @@index([activo])
+  @@index([nombre])
+}
+
+/// Usuario del sistema
+/// Puede tener uno o más roles en una o más sedes.
+model Usuario {
+  id                    String                @id @default(cuid())
+  nombre                String
+  email                 String                @unique
+  passwordHash          String
+  estado                EstadoUsuario         @default(ACTIVO)
+  
+  // Metadata personal
+  telefono              String?
+  apellido              String?
+  
+  // Control de acceso
+  ultimoLogin           DateTime?
+  loginIntentos         Int                   @default(0)
+  bloqueado             Boolean               @default(false)
+  bloqueado_hasta       DateTime?
+  
+  // Relaciones
+  sedeRoles             UsuarioSedeRol[]
+  modulosAsignados      ModuloAdmision[]      @relation("ModuloAsignado")
+  consultoriosAsignados Consultorio[]         @relation("ConsultorioAsignado")
+  eventosCreados        EventoTurno[]         @relation("EventoCreador")
+  auditLogs             AuditLog[]            @relation("AuditUsuario")
+  
+  // Metadata
+  creado_en             DateTime              @default(now())
+  actualizado_en        DateTime              @updatedAt
+  
+  @@index([email])
+  @@index([estado])
+  @@index([bloqueado])
+}
+
+/// Relación usuario-sede-rol
+/// Define qué rol tiene un usuario en una sede específica.
+/// Un usuario puede ser ADMISIONES en una sede y CONSULTORIO en otra.
+model UsuarioSedeRol {
+  id                    String                @id @default(cuid())
+  usuario_id            String
+  sede_id               String
+  rol_id                String
+  
+  // Estado de asignación
+  activo                Boolean               @default(true)
+  
+  // Metadata
+  asignado_en           DateTime              @default(now())
+  actualizado_en        DateTime              @updatedAt
+  
+  // Relaciones
+  usuario               Usuario               @relation(fields: [usuario_id], references: [id], onDelete: Cascade)
+  sede                  Sede                  @relation(fields: [sede_id], references: [id], onDelete: Cascade)
+  rol                   Rol                   @relation(fields: [rol_id], references: [id], onDelete: Cascade)
+  
+  @@unique([usuario_id, sede_id, rol_id])
+  @@index([usuario_id])
+  @@index([sede_id])
+  @@index([rol_id])
+  @@index([activo])
+}
+
+/// Definición de roles del sistema
+/// Roles predefinidos: PACIENTE, ADMISIONES, CONSULTORIO, COORDINADOR_SEDE, SUPERADMIN
+model Rol {
+  id                    String                @id @default(cuid())
+  nombre                RolUsuario            @unique
+  descripcion           String?
+  
+  // Permisos granulares (JSON para flexibilidad futura)
+  // Estructura: { "turno:crear": true, "turno:derivar": true, ... }
+  permisos              Json                  @default("{}")
+  
+  // Relaciones
+  usuarioSedeRoles      UsuarioSedeRol[]
+  
+  // Metadata
+  creado_en             DateTime              @default(now())
+  actualizado_en        DateTime              @updatedAt
+}
+
+/// Módulo de Admisiones
+/// Cada sede tiene N módulos de admisiones (ej. 3 módulos por defecto).
+/// Cada módulo atiende un paciente a la vez.
+model ModuloAdmision {
+  id                    String                @id @default(cuid())
+  sede_id               String
+  numero                Int                   // 1, 2, 3...
+  nombre                String                // "Módulo 1", "Ventanilla A"
+  
+  // Asignación de personal
+  usuario_id            String?               // Funcionario actualmente asignado
+  
+  // Estado operativo
+  estado                EstadoModulo          @default(ACTIVO)
+  pausado_desde         DateTime?             // timestamp de cuando fue pausado
+  
+  // Turno actual siendo atendido
+  turno_actual_id       String?
+  turno_actual_inicio   DateTime?             // hora en que inició atención
+  
+  // Relaciones
+  sede                  Sede                  @relation(fields: [sede_id], references: [id], onDelete: Cascade)
+  usuario               Usuario?              @relation("ModuloAsignado", fields: [usuario_id], references: [id], onSetNull)
+  turnoActual           Turno?                @relation("ModuloActual", fields: [turno_actual_id], references: [id], onSetNull)
+  turnos                Turno[]               @relation("ModuloAsignacion") // Historial de turnos asignados a este módulo
+  
+  // Metadata
+  creado_en             DateTime              @default(now())
+  actualizado_en        DateTime              @updatedAt
+  
+  @@unique([sede_id, numero])
+  @@index([sede_id])
+  @@index([estado])
+}
+
+/// Consultorio / Sala de consulta
+/// Cada sede tiene N consultorios con un profesional o especialidad asignada.
+model Consultorio {
+  id                    String                @id @default(cuid())
+  sede_id               String
+  codigo                String                // "C01", "CONS_001"
+  nombre                String                // "Consultorio 1"
+  especialidad          String?               // "Medicina General", "Laboratorio"
+  profesional           String?               // Nombre del médico/profesional
+  
+  // Asignación de usuario
+  usuario_id            String?
+  
+  // Configuración de enrutamiento
+  acepta_directo        Boolean               @default(false) // puede recibir sin pasar por admisiones
+  
+  // Estado operativo
+  estado                EstadoModulo          @default(ACTIVO)
+  pausado_desde         DateTime?
+  
+  // Turno actual siendo atendido
+  turno_actual_id       String?
+  turno_actual_inicio   DateTime?
+  
+  // Relaciones
+  sede                  Sede                  @relation(fields: [sede_id], references: [id], onDelete: Cascade)
+  usuario               Usuario?              @relation("ConsultorioAsignado", fields: [usuario_id], references: [id], onSetNull)
+  turnoActual           Turno?                @relation("ConsultorioActual", fields: [turno_actual_id], references: [id], onSetNull)
+  turnos                Turno[]               @relation("ConsultorioAsignacion") // Historial de turnos asignados
+  
+  // Metadata
+  creado_en             DateTime              @default(now())
+  actualizado_en        DateTime              @updatedAt
+  
+  @@unique([sede_id, codigo])
+  @@index([sede_id])
+  @@index([estado])
+  @@index([especialidad])
+}
+
+/// Paciente
+/// Datos demográficos mínimos para identificación del turno.
+/// NO incluye datos clínicos (eso está en sistema HIS externo).
+model Paciente {
+  id                    String                @id @default(cuid())
+  tipo_documento        TipoDocumento
+  numero_documento      String                // "1234567890"
+  nombre_completo       String
+  fecha_nacimiento      DateTime
+  
+  // Información de prioridad
+  es_prioritario        Boolean               @default(false)
+  tipo_prioridad        TipoPrioridad         @default(NINGUNO)
+  
+  // Consentimiento HABEAS DATA (Ley 1581 de 2012)
+  consentimiento        Boolean               @default(false)
+  consentimiento_ts     DateTime?             // momento en que aceptó
+  
+  // Relaciones
+  turnos                Turno[]
+  
+  // Metadata
+  creado_en             DateTime              @default(now())
+  actualizado_en        DateTime              @updatedAt
+  
+  @@unique([tipo_documento, numero_documento])
+  @@index([numero_documento])
+}
+
+/// Turno
+/// Representa la solicitud de atención de un paciente en una visita.
+/// Es la entidad central del sistema.
+model Turno {
+  id                    String                @id @default(cuid())
+  
+  // Identificadores
+  sede_id               String
+  paciente_id           String
+  codigo_turno          String                // "A-001", "C-003", "PA-002"
+  
+  // Clasificación
+  tipo_cola             TipoColaTurno
+  tipo_servicio         String                // "Consulta Externa", "Laboratorio"
+  tiene_cita            Boolean               @default(false)
+  numero_cita           String?               // Si tiene cita programada
+  
+  // Estado actual
+  estado                EstadoTurno           @default(EN_ESPERA)
+  
+  // Prioridad
+  es_prioritario        Boolean               @default(false)
+  tipo_prioridad        TipoPrioridad         @default(NINGUNO)
+  
+  // Asignación actual
+  modulo_id             String?               // Módulo de admisiones asignado
+  consultorio_id        String?               // Consultorio asignado
+  
+  // Tiempos
+  fecha_turno           DateTime              @default(now())
+  tiempo_estimado       Int?                  // minutos de espera estimados
+  
+  // Atención
+  tiempo_inicio_llamado DateTime?             // cuándo fue llamado
+  tiempo_llegada        DateTime?             // cuándo se presentó
+  tiempo_inicio_atencion DateTime?            // cuándo comenzó la atención
+  tiempo_fin_atencion   DateTime?             // cuándo finalizó la atención
+  
+  // Notas
+  observaciones         String?
+  razon_devolucion      String?               // Por qué fue devuelto a admisiones
+  
+  // Relaciones
+  sede                  Sede                  @relation(fields: [sede_id], references: [id], onDelete: Cascade)
+  paciente              Paciente              @relation(fields: [paciente_id], references: [id], onDelete: Cascade)
+  modulo                ModuloAdmision?       @relation("ModuloAsignacion", fields: [modulo_id], references: [id], onSetNull)
+  moduloActual          ModuloAdmision?       @relation("ModuloActual", fields: [id], references: [turno_actual_id])
+  consultorio           Consultorio?          @relation("ConsultorioAsignacion", fields: [consultorio_id], references: [id], onSetNull)
+  consultorioActual     Consultorio?          @relation("ConsultorioActual", fields: [id], references: [turno_actual_id])
+  eventos               EventoTurno[]
+  
+  // Metadata
+  creado_en             DateTime              @default(now())
+  actualizado_en        DateTime              @updatedAt
+  
+  @@unique([sede_id, codigo_turno, fecha_turno]) // Un código no se repite por día
+  @@index([sede_id])
+  @@index([paciente_id])
+  @@index([estado])
+  @@index([fecha_turno])
+  @@index([es_prioritario])
+  @@index([modulo_id])
+  @@index([consultorio_id])
+}
+
+/// Evento de Turno
+/// Historial completo de cambios de estado de un turno.
+/// Fuente de verdad para auditoría y reportes de tiempo por etapa.
+model EventoTurno {
+  id                    String                @id @default(cuid())
+  
+  // Referencia al turno
+  turno_id              String
+  
+  // Estados
+  estado_anterior       EstadoTurno?
+  estado_nuevo          EstadoTurno
+  
+  // Contexto
+  tipo_evento           TipoEventoTurno
+  fuente                FuenteEventoTurno
+  usuario_id            String?               // Quién causó el cambio (puede ser sistema)
+  
+  // Detalles
+  observacion           String?
+  datos_adicionales     Json?                 // Datos contextuales del evento (ej. { modulo_origen: "2", modulo_destino: "1" })
+  
+  // Conexión
+  ip_origen             String?
+  user_agent            String?
+  
+  // Relaciones
+  turno                 Turno                 @relation(fields: [turno_id], references: [id], onDelete: Cascade)
+  usuario               Usuario?              @relation("EventoCreador", fields: [usuario_id], references: [id], onSetNull)
+  
+  // Metadata
+  timestamp             DateTime              @default(now())
+  
+  @@index([turno_id])
+  @@index([timestamp])
+  @@index([estado_nuevo])
+  @@index([usuario_id])
+}
+
+/// Configuración de Sede
+/// Parámetros dinámicos configurables por sede: horarios, límites, prefijos, etc.
+model ConfiguracionSede {
+  id                    String                @id @default(cuid())
+  
+  sede_id               String
+  clave                 String                // "horario_apertura", "limite_turnos_diarios"
+  valor                 String                // Valor en string (se parsea según tipo)
+  tipo                  String                @default("STRING") // STRING, INTEGER, BOOLEAN, JSON, TIME
+  
+  descripcion           String?
+  
+  // Control de quién cambió qué
+  actualizado_por       String?
+  
+  // Relaciones
+  sede                  Sede                  @relation(fields: [sede_id], references: [id], onDelete: Cascade)
+  usuario               Usuario?              @relation("ConfigActualizador", fields: [actualizado_por], references: [id], onSetNull)
+  
+  // Metadata
+  creado_en             DateTime              @default(now())
+  actualizado_en        DateTime              @updatedAt
+  
+  @@unique([sede_id, clave])
+  @@index([sede_id])
+}
+
+/// Sesión de Pantalla TV
+/// Representa una conexión autorizada a la pantalla TV pública.
+/// Cada TV tiene un token único para acceder sin login.
+model SesionTV {
+  id                    String                @id @default(cuid())
+  
+  sede_id               String
+  token                 String                @unique @db.VarChar(64) // Token seguro
+  
+  // Estado
+  activo                Boolean               @default(true)
+  
+  // Metadata de conexión
+  creado_en             DateTime              @default(now())
+  expira_en             DateTime?             // Expiración del token (opcional)
+  ultimo_ping           DateTime?             // Último heartbeat
+  user_agent            String?               // Dispositivo que se conectó
+  
+  // Relaciones
+  sede                  Sede                  @relation(fields: [sede_id], references: [id], onDelete: Cascade)
+  
+  @@index([sede_id])
+  @@index([token])
+  @@index([activo])
+}
+
+/// Audit Log
+/// Registro de todas las acciones realizadas en el sistema.
+/// Cumplimiento normativo: trazabilidad completa.
+model AuditLog {
+  id                    String                @id @default(cuid())
+  
+  // Quién hizo qué
+  usuario_id            String?
+  sede_id               String?
+  
+  // Qué acción
+  accion                String                // "TURNO_CREADO", "USUARIO_ACTUALIZADO", etc.
+  entidad               String                // "turno", "usuario", "modulo"
+  entidad_id            String
+  
+  // Detalles
+  datos_antes           Json?                 // Estado anterior (para cambios)
+  datos_despues         Json?                 // Estado nuevo
+  
+  // Contexto técnico
+  ip_origen             String?               @db.Inet
+  user_agent            String?
+  metodo_http           String?               // GET, POST, PATCH, DELETE
+  endpoint_api          String?               // /api/turnos, /api/usuarios, etc.
+  status_respuesta      Int?
+  
+  // Relaciones
+  usuario               Usuario?              @relation("AuditUsuario", fields: [usuario_id], references: [id], onSetNull)
+  sede                  Sede?                 @relation(fields: [sede_id], references: [id], onSetNull)
+  
+  // Metadata
+  timestamp             DateTime              @default(now())
+  
+  @@index([usuario_id])
+  @@index([sede_id])
+  @@index([timestamp])
+  @@index([accion])
+  @@index([entidad])
+}
+
+// ============================================================================
+// ÍNDICES ADICIONALES PARA PERFORMANCE
+// ============================================================================
+
+// Índice para búsquedas de turnos por sede y fecha
+// @@index([sede_id, fecha_turno]) en Turno
+
+// Índice para búsquedas de eventos recientes
+// @@index([turno_id, timestamp]) en EventoTurno
+
+// Índice para auditoría por rango de fechas
+// @@index([timestamp]) en AuditLog
+
+// ============================================================================
+// COMENTARIOS Y NOTAS
+// ============================================================================
+
+// HABEAS DATA (Ley 1581 de 2012):
+// - Los datos personales del paciente se recopilan solo con consentimiento explícito.
+// - El campo "consentimiento" debe ser true antes de crear cualquier turno.
+// - Se deben mantener logs de auditoría de quién accedió a datos personales.
+// - Los datos se almacenan cifrados en tránsito (HTTPS/TLS 1.3) y en reposo (si aplica).
+// - Retención: mínimo 5 años por estándar sector salud, máximo según políticas de FAMISANAR.
+
+// ESCALABILIDAD MULTI-SEDE:
+// - Cada sede tiene su propio conjunto de módulos, consultorios y configuraciones.
+// - Los usuarios pueden tener roles en múltiples sedes vía UsuarioSedeRol.
+// - Los turnos siempre incluyen sede_id para particionar datos por ubicación.
+// - Futura optimización: crear bases de datos separadas por sede si el volumen lo requiere.
+
+// RELACIONES CRÍTICAS:
+// - onDelete: Cascade en turnos cuando se elimina sede (rara vez ocurre en producción).
+// - onDelete: Cascade en eventos cuando se elimina turno (mantiene integridad).
+// - onSetNull para relaciones opcionales (módulo, consultorio).
+
+// TIMESTAMPS:
+// - creado_en: inmutable, registra cuándo se creó la entidad.
+// - actualizado_en: se actualiza automáticamente con @updatedAt.
+// - Para entidades críticas (turnos), se mantiene precisión de milisegundos.
+
+// SEGURIDAD:
+// - Las contraseñas se almacenan con hash (bcrypt o similar en la aplicación).
+// - Los tokens de TV se generan como strings aleatorios criptográficamente seguros (64 chars).
+// - Los intentos de login fallidos se rastrean en Usuario.loginIntentos.
+// - El acceso a datos sensibles requiere RBAC basado en UsuarioSedeRol.

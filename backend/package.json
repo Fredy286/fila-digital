@@ -1,0 +1,52 @@
+{
+  "name": "fila-digital",
+  "version": "0.1.0",
+  "description": "Sistema de Gestión de Turnos con QR para Clínicas — Famisanar Colombia",
+  "private": true,
+  "author": "Arquitectura de Producto Fila Digital",
+  "license": "Proprietary",
+  "scripts": {
+    "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "cd backend && npm run dev",
+    "dev:frontend": "cd frontend && npm run dev",
+    "build": "npm run build:backend && npm run build:frontend",
+    "build:backend": "cd backend && npm run build",
+    "build:frontend": "cd frontend && npm run build",
+    "start": "npm run start:backend & npm run start:frontend",
+    "start:backend": "cd backend && npm run start",
+    "start:frontend": "cd frontend && npm start",
+    "test": "npm run test:backend && npm run test:frontend",
+    "test:backend": "cd backend && npm run test",
+    "test:frontend": "cd frontend && npm run test",
+    "test:e2e": "cd backend && npm run test:e2e",
+    "lint": "npm run lint:backend && npm run lint:frontend",
+    "lint:backend": "cd backend && npm run lint",
+    "lint:frontend": "cd frontend && npm run lint",
+    "format": "npm run format:backend && npm run format:frontend",
+    "format:backend": "cd backend && npm run format",
+    "format:frontend": "cd frontend && npm run format",
+    "db:migrate": "cd backend && npx prisma migrate dev",
+    "db:migrate:prod": "cd backend && npx prisma migrate deploy",
+    "db:seed": "cd backend && npx prisma db seed",
+    "db:reset": "cd backend && npx prisma migrate reset",
+    "db:studio": "cd backend && npx prisma studio",
+    "docker:build": "docker build -t fila-digital:latest .",
+    "docker:run": "docker run -p 3000:3000 -p 3001:3001 --env-file .env.local fila-digital:latest"
+  },
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  },
+  "comments": {
+    "workspace": "Este proyecto usa monorepo pattern con workspaces de npm. Backend y frontend son carpetas independientes.",
+    "setup": "1. npm install en root 2. npm install en backend/ 3. npm install en frontend/ 4. npm run db:migrate 5. npm run db:seed 6. npm run dev",
+    "env": "Crear .env.local en root y en backend/ usando .env.example como plantilla"
+  }
+}
