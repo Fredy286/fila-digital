@@ -157,11 +157,12 @@ model Usuario {
   bloqueado_hasta       DateTime?
   
   // Relaciones
-  sedeRoles             UsuarioSedeRol[]
-  modulosAsignados      ModuloAdmision[]      @relation("ModuloAsignado")
-  consultoriosAsignados Consultorio[]         @relation("ConsultorioAsignado")
-  eventosCreados        EventoTurno[]         @relation("EventoCreador")
-  auditLogs             AuditLog[]            @relation("AuditUsuario")
+  sedeRoles                 UsuarioSedeRol[]
+  modulosAsignados          ModuloAdmision[]      @relation("ModuloAsignado")
+  consultoriosAsignados     Consultorio[]         @relation("ConsultorioAsignado")
+  eventosCreados            EventoTurno[]         @relation("EventoCreador")
+  auditLogs                 AuditLog[]            @relation("AuditUsuario")
+  configuracionesActualizadas ConfiguracionSede[] @relation("ConfigActualizador")
   
   // Metadata
   creado_en             DateTime              @default(now())
@@ -241,8 +242,8 @@ model ModuloAdmision {
   
   // Relaciones
   sede                  Sede                  @relation(fields: [sede_id], references: [id], onDelete: Cascade)
-  usuario               Usuario?              @relation("ModuloAsignado", fields: [usuario_id], references: [id], onSetNull)
-  turnoActual           Turno?                @relation("ModuloActual", fields: [turno_actual_id], references: [id], onSetNull)
+  usuario               Usuario?              @relation("ModuloAsignado", fields: [usuario_id], references: [id], onDelete: SetNull)
+  turnoActual           Turno?                @relation("ModuloActual", fields: [turno_actual_id], references: [id], onDelete: SetNull)
   turnos                Turno[]               @relation("ModuloAsignacion") // Historial de turnos asignados a este módulo
   
   // Metadata
@@ -280,8 +281,8 @@ model Consultorio {
   
   // Relaciones
   sede                  Sede                  @relation(fields: [sede_id], references: [id], onDelete: Cascade)
-  usuario               Usuario?              @relation("ConsultorioAsignado", fields: [usuario_id], references: [id], onSetNull)
-  turnoActual           Turno?                @relation("ConsultorioActual", fields: [turno_actual_id], references: [id], onSetNull)
+  usuario               Usuario?              @relation("ConsultorioAsignado", fields: [usuario_id], references: [id], onDelete: SetNull)
+  turnoActual           Turno?                @relation("ConsultorioActual", fields: [turno_actual_id], references: [id], onDelete: SetNull)
   turnos                Turno[]               @relation("ConsultorioAsignacion") // Historial de turnos asignados
   
   // Metadata
@@ -368,17 +369,18 @@ model Turno {
   // Relaciones
   sede                  Sede                  @relation(fields: [sede_id], references: [id], onDelete: Cascade)
   paciente              Paciente              @relation(fields: [paciente_id], references: [id], onDelete: Cascade)
-  modulo                ModuloAdmision?       @relation("ModuloAsignacion", fields: [modulo_id], references: [id], onSetNull)
-  moduloActual          ModuloAdmision?       @relation("ModuloActual", fields: [id], references: [turno_actual_id])
-  consultorio           Consultorio?          @relation("ConsultorioAsignacion", fields: [consultorio_id], references: [id], onSetNull)
-  consultorioActual     Consultorio?          @relation("ConsultorioActual", fields: [id], references: [turno_actual_id])
+  modulo                ModuloAdmision?       @relation("ModuloAsignacion", fields: [modulo_id], references: [id], onDelete: SetNull)
+  consultorio           Consultorio?          @relation("ConsultorioAsignacion", fields: [consultorio_id], references: [id], onDelete: SetNull)
+  modulosActuales       ModuloAdmision[]      @relation("ModuloActual")
+  consultoriosActuales  Consultorio[]         @relation("ConsultorioActual")
   eventos               EventoTurno[]
-  
+
   // Metadata
   creado_en             DateTime              @default(now())
   actualizado_en        DateTime              @updatedAt
-  
-  @@unique([sede_id, codigo_turno, fecha_turno]) // Un código no se repite por día
+
+  // La unicidad de codigo_turno por día se garantiza en la capa de aplicación
+  @@index([sede_id, fecha_turno])
   @@index([sede_id])
   @@index([paciente_id])
   @@index([estado])
@@ -416,7 +418,7 @@ model EventoTurno {
   
   // Relaciones
   turno                 Turno                 @relation(fields: [turno_id], references: [id], onDelete: Cascade)
-  usuario               Usuario?              @relation("EventoCreador", fields: [usuario_id], references: [id], onSetNull)
+  usuario               Usuario?              @relation("EventoCreador", fields: [usuario_id], references: [id], onDelete: SetNull)
   
   // Metadata
   timestamp             DateTime              @default(now())
@@ -444,7 +446,7 @@ model ConfiguracionSede {
   
   // Relaciones
   sede                  Sede                  @relation(fields: [sede_id], references: [id], onDelete: Cascade)
-  usuario               Usuario?              @relation("ConfigActualizador", fields: [actualizado_por], references: [id], onSetNull)
+  usuario               Usuario?              @relation("ConfigActualizador", fields: [actualizado_por], references: [id], onDelete: SetNull)
   
   // Metadata
   creado_en             DateTime              @default(now())
@@ -500,15 +502,15 @@ model AuditLog {
   datos_despues         Json?                 // Estado nuevo
   
   // Contexto técnico
-  ip_origen             String?               @db.Inet
+  ip_origen             String?               @db.VarChar(45)
   user_agent            String?
   metodo_http           String?               // GET, POST, PATCH, DELETE
   endpoint_api          String?               // /api/turnos, /api/usuarios, etc.
   status_respuesta      Int?
   
   // Relaciones
-  usuario               Usuario?              @relation("AuditUsuario", fields: [usuario_id], references: [id], onSetNull)
-  sede                  Sede?                 @relation(fields: [sede_id], references: [id], onSetNull)
+  usuario               Usuario?              @relation("AuditUsuario", fields: [usuario_id], references: [id], onDelete: SetNull)
+  sede                  Sede?                 @relation(fields: [sede_id], references: [id], onDelete: SetNull)
   
   // Metadata
   timestamp             DateTime              @default(now())

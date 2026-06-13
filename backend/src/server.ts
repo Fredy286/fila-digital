@@ -9,10 +9,12 @@ import { Server as SocketIOServer } from "socket.io";
 import pino from "pino";
 import { prisma } from "./lib/prisma";
 import { setupWebSocket } from "./websocket/setup";
-import { errorHandler } from "./middleware/errorHandler";
-import { requestLogger } from "./middleware/requestLogger";
-import { requestContext } from "./middleware/requestContext";
-import { securityHeaders } from "./middleware/securityHeaders";
+import {
+  errorHandler,
+  requestLogger,
+  requestContext,
+  securityHeaders,
+} from "./middleware";
 
 // ============================================================================
 // LOGGER

@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --azul-famisanar: #003366;
+  --verde-famisanar: #00843D;
+  --gris-famisanar: #58595B;
+}
+
+body {
+  background-color: #f2f4f7;
+}
+
+/* Botón primario institucional */
+.btn-primary {
+  @apply bg-[#003366] text-white font-semibold py-3 px-6 rounded-lg
+         hover:bg-[#002244] active:bg-[#001833] transition-colors
+         focus:outline-none focus:ring-2 focus:ring-[#003366] focus:ring-offset-2
+         disabled:opacity-50 disabled:cursor-not-allowed w-full text-center;
+}
+
+/* Botón secundario */
+.btn-secondary {
+  @apply bg-white text-[#003366] border border-[#003366] font-semibold py-3 px-6
+         rounded-lg hover:bg-[#f0f4fa] transition-colors
+         focus:outline-none focus:ring-2 focus:ring-[#003366] focus:ring-offset-2
+         disabled:opacity-50 disabled:cursor-not-allowed w-full text-center;
+}
+
+/* Turno badge grande */
+.turno-badge {
+  @apply bg-[#003366] text-white text-5xl font-black py-6 px-10 rounded-2xl
+         text-center tracking-widest shadow-lg;
+}
+
+/* Estado de turno */
+.estado-espera   { @apply bg-yellow-100 text-yellow-800 border border-yellow-300; }
+.estado-llamado  { @apply bg-blue-100 text-blue-800 border border-blue-300; }
+.estado-consulta { @apply bg-green-100 text-green-800 border border-green-300; }
+.estado-completo { @apply bg-gray-100 text-gray-700 border border-gray-300; }
+.estado-noshow   { @apply bg-red-100 text-red-800 border border-red-300; }
