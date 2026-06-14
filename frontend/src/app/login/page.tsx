@@ -6,7 +6,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/lib/auth";
-import { apiClient } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -26,23 +25,27 @@ export default function LoginPage() {
     try {
       const resultado = await login(email, password);
 
-      // Guardar datos en localStorage
-      localStorage.setItem("accessToken", resultado.accessToken);
-      localStorage.setItem("refreshToken", resultado.refreshToken);
-      localStorage.setItem("sedeId", resultado.usuario.sedeRoles[0]?.sede.id);
+      // Guardar tokens en localStorage (access_token para que api.ts lo lea)
+      localStorage.setItem("access_token", resultado.accessToken);
+      localStorage.setItem("refresh_token", resultado.refreshToken);
+      const sedeId = resultado.usuario.sedeRoles?.[0]?.sede?.id || "";
+      if (sedeId) localStorage.setItem("sedeId", sedeId);
 
       // Redirigir según rol
-      const rol = resultado.usuario.sedeRoles[0]?.rol.nombre;
-      if (rol === "ADMISIONES" || rol === "COORDINADOR_SEDE") {
+      const rol = resultado.usuario.sedeRoles?.[0]?.rol?.nombre;
+      if (rol === "SUPERADMIN" || rol === "COORDINADOR_SEDE") {
+        router.push("/admin");
+      } else if (rol === "ADMISIONES") {
         router.push("/admisiones");
-      } else if (rol === "CONSULTORIO") {
+      } else if (rol === "CONSULTORIO" || rol === "MEDICO") {
         router.push("/consultorio");
       } else {
-        router.push("/paciente");
+        router.push("/admisiones");
       }
     } catch (err: any) {
       setError(
         err.response?.data?.error?.message ||
+          err.message ||
           "Email o contraseña incorrecta. Intente de nuevo."
       );
     } finally {
@@ -135,29 +138,20 @@ export default function LoginPage() {
             <p className="text-sm font-semibold text-gray-800 mb-3">
               🧪 Credenciales de prueba:
             </p>
-
             <div className="space-y-2">
               <div className="text-xs">
                 <p className="font-semibold text-gray-700">Admisiones:</p>
-                <p className="text-gray-600 font-mono">
-                  j.lopez@admisiones.local
-                </p>
+                <p className="text-gray-600 font-mono">j.lopez@admisiones.local</p>
                 <p className="text-gray-600 font-mono">Admin123!@#</p>
               </div>
-
               <div className="text-xs">
                 <p className="font-semibold text-gray-700 mt-3">Consultorio:</p>
-                <p className="text-gray-600 font-mono">
-                  dr.perez@consultorio.local
-                </p>
+                <p className="text-gray-600 font-mono">dr.perez@consultorio.local</p>
                 <p className="text-gray-600 font-mono">Admin123!@#</p>
               </div>
-
               <div className="text-xs">
                 <p className="font-semibold text-gray-700 mt-3">Admin:</p>
-                <p className="text-gray-600 font-mono">
-                  admin@fila-digital.local
-                </p>
+                <p className="text-gray-600 font-mono">admin@fila-digital.local</p>
                 <p className="text-gray-600 font-mono">Admin123!@#</p>
               </div>
             </div>
@@ -170,14 +164,11 @@ export default function LoginPage() {
           </div>
         </div>
 
-        {/* Alternate route */}
+        {/* Link paciente */}
         <div className="mt-6 text-center">
           <p className="text-white text-sm">
-            ¿Eres paciente? 
-            <a
-              href="/paciente"
-              className="ml-2 font-semibold hover:underline"
-            >
+            ¿Eres paciente?
+            <a href="/paciente" className="ml-2 font-semibold hover:underline">
               Solicitar turno →
             </a>
           </p>

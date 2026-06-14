@@ -1,169 +1,95 @@
-// frontend/src/lib/api.ts — Cliente HTTP con Axios para el backend
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 
-import axios, { AxiosInstance, AxiosRequestConfig } from "axios";
+function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem("access_token");
+}
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-
-// ============================================================================
-// INSTANCIA DE AXIOS
-// ============================================================================
-
-const axiosInstance: AxiosInstance = axios.create({
-  baseURL: `${API_URL}/api`,
-  timeout: 15000,
-  headers: {
+async function request<T = any>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const headers: Record<string, string> = {
     "Content-Type": "application/json",
-  },
-});
-
-// Interceptor: agregar token JWT a cada request
-axiosInstance.interceptors.request.use((config) => {
-  if (typeof window !== "undefined") {
-    const token = localStorage.getItem("access_token");
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers as Record<string, string> || {}),
+  };
+  const res = await fetch(`${API_URL}${path}`, { ...options, headers });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body?.error?.message || `Error ${res.status}`);
   }
-  return config;
-});
-
-// Interceptor: manejar token expirado (401) y refrescar
-axiosInstance.interceptors.response.use(
-  (response) => response,
-  async (error) => {
-    const originalRequest = error.config;
-
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      originalRequest._retry = true;
-
-      try {
-        const refreshToken = localStorage.getItem("refresh_token");
-        if (!refreshToken) throw new Error("No refresh token");
-
-        const { data } = await axios.post(`${API_URL}/api/auth/refresh`, {
-          refresh_token: refreshToken,
-        });
-
-        localStorage.setItem("access_token", data.access_token);
-        if (data.refresh_token) {
-          localStorage.setItem("refresh_token", data.refresh_token);
-        }
-
-        originalRequest.headers.Authorization = `Bearer ${data.access_token}`;
-        return axiosInstance(originalRequest);
-      } catch {
-        // No se pudo refrescar — limpiar sesión y redirigir
-        localStorage.removeItem("access_token");
-        localStorage.removeItem("refresh_token");
-        if (typeof window !== "undefined") {
-          window.location.href = "/login";
-        }
-      }
-    }
-
-    return Promise.reject(error);
-  }
-);
-
-// ============================================================================
-// API CLIENT TIPADO
-// ============================================================================
+  return body;
+}
 
 export const apiClient = {
-  // --- Turnos ---
-  async crearTurno(sedeId: string, datos: Record<string, unknown>) {
-    const { data } = await axiosInstance.post(`/turnos`, { sede_id: sedeId, ...datos });
-    return data;
-  },
+  // ── Auth ──
+  login: (email: string, password: string) =>
+    request("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+  logout: () => request("/api/auth/logout", { method: "POST" }),
+  me: () => request("/api/auth/me"),
+  sedeDefault: () => request("/api/sede-default"),
 
-  async obtenerTurno(turnoId: string) {
-    const { data } = await axiosInstance.get(`/turnos/${turnoId}`);
-    return data;
-  },
+  // ── Turnos ──
+  crearTurno: (sedeId: string, data: any) =>
+    request(`/api/turnos?sede_id=${sedeId}`, { method: "POST", body: JSON.stringify(data) }),
+  obtenerTurno: (id: string) => request(`/api/turnos/${id}`),
+  cambiarEstadoTurno: (id: string, data: any) =>
+    request(`/api/turnos/${id}/estado`, { method: "PATCH", body: JSON.stringify(data) }),
+  derivarTurno: (id: string, data: any) =>
+    request(`/api/turnos/${id}/derivar`, { method: "POST", body: JSON.stringify(data) }),
+  devolverTurno: (id: string, data: any) =>
+    request(`/api/turnos/${id}/devolver`, { method: "POST", body: JSON.stringify(data) }),
+  cancelarTurno: (id: string) => request(`/api/turnos/${id}`, { method: "DELETE" }),
 
-  async obtenerTurnoPorCodigo(codigo: string, sedeId: string) {
-    const { data } = await axiosInstance.get(`/turnos/codigo/${codigo}`, {
-      params: { sede_id: sedeId },
-    });
-    return data;
-  },
+  // ── Admisiones ──
+  getColaAdmisiones: (sedeId: string, moduloId?: string) =>
+    request(`/api/admisiones/${sedeId}/cola${moduloId ? `?modulo_id=${moduloId}` : ""}`),
+  getModulosAdmisiones: (sedeId: string) =>
+    request(`/api/admisiones/${sedeId}/modulos`),
+  getKpiAdmisiones: (sedeId: string) =>
+    request(`/api/admisiones/${sedeId}/kpi`),
+  historialReciente: (sedeId: string) =>
+    request(`/api/admisiones/${sedeId}/historial-reciente`),
+  pausarModulo: (sedeId: string, moduloId: string, nuevo_estado: string) =>
+    request(`/api/admisiones/${sedeId}/modulos/${moduloId}/estado`, {
+      method: "PATCH",
+      body: JSON.stringify({ nuevo_estado }),
+    }),
 
-  async cambiarEstadoTurno(turnoId: string, payload: Record<string, unknown>) {
-    const { data } = await axiosInstance.patch(`/turnos/${turnoId}/estado`, payload);
-    return data;
-  },
+  // ── Consultorios ──
+  getPendientesConsultorio: (sedeId: string) =>
+    request(`/api/consultorios/${sedeId}/pendientes`),
+  getConsultorios: (sedeId: string) =>
+    request(`/api/consultorios/${sedeId}/todos`),
+  llamarPacienteConsultorio: (consultorioId: string) =>
+    request(`/api/consultorios/${consultorioId}/llamar`, { method: "POST" }),
+  iniciarConsultorioTurno: (consultorioId: string, turnoId: string) =>
+    request(`/api/consultorios/${consultorioId}/iniciar/${turnoId}`, { method: "POST" }),
+  completarConsultorioTurno: (consultorioId: string, turnoId: string) =>
+    request(`/api/consultorios/${consultorioId}/completar/${turnoId}`, { method: "POST" }),
 
-  async derivarTurno(turnoId: string, payload: Record<string, unknown>) {
-    const { data } = await axiosInstance.post(`/turnos/${turnoId}/derivar`, payload);
-    return data;
-  },
+  // ── TV ──
+  listarSesionesTV: (sedeId: string) =>
+    request(`/api/tv/sesiones/${sedeId}`),
+  crearSesionTV: (sedeId: string) =>
+    request("/api/tv/sesion", { method: "POST", body: JSON.stringify({ sede_id: sedeId }) }),
+  tvInfo: (token: string) => request(`/api/tv/${token}`),
+  tvEventos: (token: string) => request(`/api/tv/${token}/eventos`),
 
-  async reasignarTurno(turnoId: string, payload: Record<string, unknown>) {
-    const { data } = await axiosInstance.post(`/turnos/${turnoId}/reasignar`, payload);
-    return data;
-  },
+  // ── Admin — Usuarios ──
+  listarUsuarios: (sedeId?: string) =>
+    request(`/api/admin/usuarios${sedeId ? `?sede_id=${sedeId}` : ""}`),
+  activarUsuario: (id: string) =>
+    request(`/api/admin/usuarios/${id}/activar`, { method: "PATCH" }),
+  desactivarUsuario: (id: string) =>
+    request(`/api/admin/usuarios/${id}/desactivar`, { method: "PATCH" }),
+  crearUsuario: (data: any) =>
+    request("/api/admin/usuarios", { method: "POST", body: JSON.stringify(data) }),
+  resetPassword: (id: string) =>
+    request(`/api/admin/usuarios/${id}/reset-password`, { method: "POST" }),
 
-  async devolverTurno(turnoId: string, payload: Record<string, unknown>) {
-    const { data } = await axiosInstance.post(`/turnos/${turnoId}/devolver`, payload);
-    return data;
-  },
-
-  // --- Admisiones ---
-  async getColaAdmisiones(sedeId: string) {
-    const { data } = await axiosInstance.get(`/admisiones/${sedeId}/cola`);
-    return data;
-  },
-
-  async getModulosAdmisiones(sedeId: string) {
-    const { data } = await axiosInstance.get(`/admisiones/${sedeId}/modulos`);
-    return data;
-  },
-
-  async getKpiAdmisiones(sedeId: string) {
-    const { data } = await axiosInstance.get(`/admisiones/${sedeId}/kpi`);
-    return data;
-  },
-
-  // --- Consultorios ---
-  async getPendientesConsultorio(sedeId: string) {
-    const { data } = await axiosInstance.get(`/consultorios/${sedeId}/pendientes`);
-    return data;
-  },
-
-  async llamarPacienteConsultorio(consultorioId: string) {
-    const { data } = await axiosInstance.post(`/consultorios/${consultorioId}/llamar`);
-    return data;
-  },
-
-  async completarConsultorio(consultorioId: string) {
-    const { data } = await axiosInstance.post(`/consultorios/${consultorioId}/completar`);
-    return data;
-  },
-
-  // --- TV ---
-  async getTVEventos(token: string) {
-    const { data } = await axiosInstance.get(`/tv/${token}/eventos`);
-    return data;
-  },
-
-  // --- Auth ---
-  async login(email: string, password: string) {
-    const { data } = await axiosInstance.post(`/auth/login`, { email, password });
-    return data;
-  },
-
-  async logout() {
-    const { data } = await axiosInstance.post(`/auth/logout`);
-    localStorage.removeItem("access_token");
-    localStorage.removeItem("refresh_token");
-    return data;
-  },
-
-  async getMe() {
-    const { data } = await axiosInstance.get(`/auth/me`);
-    return data;
-  },
+  // ── Admin — Consultorios ──
+  listarConsultorios: (sedeId?: string) =>
+    request(`/api/admin/consultorios${sedeId ? `?sede_id=${sedeId}` : ""}`),
+  asignarConsultorio: (consultorioId: string, usuarioId: string | null) =>
+    request(`/api/admin/consultorios/${consultorioId}/asignar`, { method: "PATCH", body: JSON.stringify({ usuario_id: usuarioId }) }),
 };
-
-export default axiosInstance;
