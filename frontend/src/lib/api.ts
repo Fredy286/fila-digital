@@ -7,8 +7,9 @@ function getToken(): string | null {
 
 async function request<T = any>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
+  const hasBody = options.body != null;
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(hasBody ? { "Content-Type": "application/json" } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers as Record<string, string> || {}),
   };
@@ -39,6 +40,7 @@ export const apiClient = {
   devolverTurno: (id: string, data: any) =>
     request(`/api/turnos/${id}/devolver`, { method: "POST", body: JSON.stringify(data) }),
   cancelarTurno: (id: string) => request(`/api/turnos/${id}`, { method: "DELETE" }),
+  reLlamarTurno: (id: string) => request(`/api/turnos/${id}/re-llamar`, { method: "POST" }),
 
   // ── Admisiones ──
   getColaAdmisiones: (sedeId: string, moduloId?: string) =>
@@ -72,6 +74,8 @@ export const apiClient = {
     request(`/api/tv/sesiones/${sedeId}`),
   crearSesionTV: (sedeId: string) =>
     request("/api/tv/sesion", { method: "POST", body: JSON.stringify({ sede_id: sedeId }) }),
+  eliminarSesionTV: (token: string) =>
+    request(`/api/tv/${token}`, { method: "DELETE" }),
   tvInfo: (token: string) => request(`/api/tv/${token}`),
   tvEventos: (token: string) => request(`/api/tv/${token}/eventos`),
 
@@ -82,6 +86,8 @@ export const apiClient = {
     request(`/api/admin/usuarios/${id}/activar`, { method: "PATCH" }),
   desactivarUsuario: (id: string) =>
     request(`/api/admin/usuarios/${id}/desactivar`, { method: "PATCH" }),
+  eliminarUsuario: (id: string) =>
+    request(`/api/admin/usuarios/${id}`, { method: "DELETE" }),
   crearUsuario: (data: any) =>
     request("/api/admin/usuarios", { method: "POST", body: JSON.stringify(data) }),
   resetPassword: (id: string) =>
@@ -90,6 +96,47 @@ export const apiClient = {
   // ── Admin — Consultorios ──
   listarConsultorios: (sedeId?: string) =>
     request(`/api/admin/consultorios${sedeId ? `?sede_id=${sedeId}` : ""}`),
+  crearConsultorio: (data: any) =>
+    request("/api/admin/consultorios", { method: "POST", body: JSON.stringify(data) }),
+  eliminarConsultorio: (id: string) =>
+    request(`/api/admin/consultorios/${id}`, { method: "DELETE" }),
   asignarConsultorio: (consultorioId: string, usuarioId: string | null) =>
     request(`/api/admin/consultorios/${consultorioId}/asignar`, { method: "PATCH", body: JSON.stringify({ usuario_id: usuarioId }) }),
+  actualizarEstadoConsultorio: (id: string, estado: string) =>
+    request(`/api/admin/consultorios/${id}/estado`, { method: "PATCH", body: JSON.stringify({ estado }) }),
+
+  // ── Admin — Módulos ──
+  listarModulos: (sedeId: string) =>
+    request(`/api/admin/modulos?sede_id=${sedeId}`),
+  crearModulo: (data: any) =>
+    request("/api/admin/modulos", { method: "POST", body: JSON.stringify(data) }),
+  eliminarModulo: (id: string) =>
+    request(`/api/admin/modulos/${id}`, { method: "DELETE" }),
+  actualizarEstadoModulo: (id: string, estado: string) =>
+    request(`/api/admin/modulos/${id}/estado`, { method: "PATCH", body: JSON.stringify({ estado }) }),
+
+  // ── Admin — Configuración ──
+  getConfiguracion: (sedeId: string) =>
+    request(`/api/config/${sedeId}`),
+  actualizarConfiguracion: (sedeId: string, clave: string, valor: string) =>
+    request(`/api/config/${sedeId}/${clave}`, { method: "PATCH", body: JSON.stringify({ valor }) }),
+
+  // ── Admin — Historial / Analíticas ──
+  borrarHistorial: (sedeId: string) =>
+    request(`/api/admin/historial/${sedeId}`, { method: "DELETE" }),
+  getHistorial: (sedeId: string) =>
+    request(`/api/admin/historial/${sedeId}`),
+  getTurnosHoy: (sedeId: string) =>
+    request(`/api/admin/turnos-hoy/${sedeId}`),
+  getAnaliticas: (sedeId: string) =>
+    request(`/api/admin/analiticas/${sedeId}`),
+
+  // ── TV ──
+  tvEstadoActual: (token: string) => request(`/api/tv/${token}/estado-actual`),
+
+  // ── Admisiones — Cola de citas ──
+  getColaCitas: (sedeId: string) =>
+    request(`/api/admisiones/${sedeId}/cola-citas`),
+  confirmarCita: (turnoId: string, consultorioId: string) =>
+    request(`/api/admisiones/turnos/${turnoId}/confirmar-cita`, { method: "POST", body: JSON.stringify({ consultorio_id: consultorioId }) }),
 };

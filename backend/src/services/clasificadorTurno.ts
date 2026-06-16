@@ -32,17 +32,12 @@ interface ResultadoClasificacion {
  */
 
 export class ClasificadorTurno {
-  // Servicios que aceptan ir directamente a consultorio sin admisiones
-  private static readonly SERVICIOS_DIRECTOS = [
-    "Laboratorio clínico",
-    "Imágenes diagnósticas",
-    "Salud oral",
-  ];
-
-  // Servicios que SIEMPRE van a admisiones
+  // Servicios que SIEMPRE van a admisiones (sin importar si tiene cita)
   private static readonly SERVICIOS_ADMINISTRATIVOS = [
     "Trámites administrativos",
     "Afiliaciones",
+    "TRAMITE",
+    "ADMISIONES",
   ];
 
   /**
@@ -57,13 +52,6 @@ export class ClasificadorTurno {
    */
   static esServicioAdministrativo(tipoServicio: string): boolean {
     return this.SERVICIOS_ADMINISTRATIVOS.includes(tipoServicio);
-  }
-
-  /**
-   * RN-03: Cita válida + servicio directo → consultorio directo
-   */
-  static esServicioDirecto(tipoServicio: string): boolean {
-    return this.SERVICIOS_DIRECTOS.includes(tipoServicio);
   }
 
   /**
@@ -132,7 +120,17 @@ export class ClasificadorTurno {
           gte: hace4horas,
         },
         estado: {
-          in: ["EN_ESPERA", "LLAMADO", "EN_ADMISIONES", "REGISTRADO"],
+          in: [
+            "EN_ESPERA",
+            "LLAMADO",
+            "LLEGO_MODULO",
+            "EN_ADMISIONES",
+            "REGISTRADO",
+            "DERIVADO_CONSULTORIO",
+            "LLAMADO_CONSULTORIO",
+            "LLEGO_CONSULTORIO",
+            "EN_CONSULTA",
+          ],
         },
       },
       include: {
@@ -172,18 +170,23 @@ export class ClasificadorTurno {
     const diasAtencion = configMap["dias_atencion"];
     if (diasAtencion) {
       try {
-        const dias = JSON.parse(diasAtencion);
+        const dias: string[] = JSON.parse(diasAtencion);
         const nombreDiaActual = [
           "domingo",
           "lunes",
           "martes",
-          "miércoles",
+          "miercoles",
           "jueves",
           "viernes",
-          "sábado",
+          "sabado",
         ][ahora.getDay()];
 
-        if (!dias.includes(nombreDiaActual)) {
+        // Normalizar tildes para comparación
+        const normalizar = (s: string) =>
+          s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+        const diasNorm = dias.map(normalizar);
+        if (!diasNorm.includes(normalizar(nombreDiaActual))) {
           return false;
         }
       } catch (e) {
@@ -245,6 +248,30 @@ export class ClasificadorTurno {
     sedeId: string,
     datos: CrearTurnoInput
   ): Promise<ResultadoClasificacion> {
+    // Validación 0: Límite de 5 turnos por persona al día (RN-08)
+    const hoyInicio = new Date();
+    hoyInicio.setHours(0, 0, 0, 0);
+    const mananaInicio = new Date(hoyInicio);
+    mananaInicio.setDate(mananaInicio.getDate() + 1);
+
+    const turnosHoyPaciente = await prisma.turno.count({
+      where: {
+        sede_id: sedeId,
+        paciente: {
+          tipo_documento: datos.tipo_documento as any,
+          numero_documento: datos.numero_documento,
+        },
+        creado_en: { gte: hoyInicio, lt: mananaInicio },
+      },
+    });
+
+    if (turnosHoyPaciente >= 5) {
+      throw new BusinessLogicError(
+        "LIMITE_TURNOS_PERSONA",
+        "Ha alcanzado el límite de 5 turnos por día. Intente nuevamente mañana."
+      );
+    }
+
     // Validación 1: Detectar duplicados (RN-05)
     const turnoExistente = await this.detectarDuplicado(
       sedeId,
@@ -256,11 +283,7 @@ export class ClasificadorTurno {
       throw new BusinessLogicError(
         "TURNO_DUPLICADO",
         `Ya existe un turno activo con este documento: ${turnoExistente.codigo_turno}. Espere a que termine o cancele el anterior.`,
-        {
-          turno_existente: turnoExistente.codigo_turno,
-          estado: turnoExistente.estado,
-        }
-      );
+        );
     }
 
     // Validación 2: Sistema abierto (RN-06)
@@ -268,7 +291,7 @@ export class ClasificadorTurno {
     if (!sistemaAbierto) {
       throw new BusinessLogicError(
         "SISTEMA_CERRADO",
-        "El sistema está cerrado en este momento. Horario de atención: 07:00 a 17:00 de lunes a viernes."
+        "El sistema está cerrado en este momento. Por favor consulte el horario de atención."
       );
     }
 
@@ -280,11 +303,7 @@ export class ClasificadorTurno {
       throw new BusinessLogicError(
         "LIMITE_DIARIO_ALCANZADO",
         `Se alcanzó el límite de turnos diarios (${limite}). Intente mañana.`,
-        {
-          turnos_actuales: actuales,
-          limite: limite,
-        }
-      );
+        );
     }
 
     // Determinar prioridad (RN-04)
@@ -295,29 +314,24 @@ export class ClasificadorTurno {
     let requiere_documentacion = true;
     let razon = "";
 
-    // Servicios administrativos siempre a admisiones
+    // Servicios administrativos siempre a admisiones (RN-02)
     if (this.esServicioAdministrativo(datos.tipo_servicio)) {
       tipo_cola = "ADMISIONES";
-      razon = "RN-02: Servicio administrativo requiere admisiones";
+      razon = "RN-02: Trámite o consulta administrativa requiere pasar por admisiones";
       requiere_documentacion = true;
     }
-    // Sin cita va a admisiones
-    else if (this.esSinCita(datos)) {
-      tipo_cola = "ADMISIONES";
-      razon = "RN-01: Paciente sin cita requiere pasar por admisiones";
-      requiere_documentacion = true;
-    }
-    // Cita válida + servicio directo va a consultorio
-    else if (datos.tiene_cita && this.esServicioDirecto(datos.tipo_servicio)) {
+    // Cita programada → va directo a lista de espera de consultorio (RN-03)
+    // Admisiones solo verá la info y la registrará, sin que el paciente tenga que esperar en fila
+    else if (datos.tiene_cita) {
       tipo_cola = "CONSULTORIO_DIRECTO";
       razon =
-        "RN-03: Cita válida + servicio directo = consultorio sin pasar por admisiones";
+        "RN-03: Cita programada — el paciente espera sentado y admisiones lo registra y asigna a consultorio";
       requiere_documentacion = false;
     }
-    // Default a admisiones
+    // Sin cita → va a cola de admisiones (RN-01)
     else {
       tipo_cola = "ADMISIONES";
-      razon = "Clasificación default: admisiones";
+      razon = "RN-01: Sin cita programada — debe pasar por ventanilla de admisiones";
       requiere_documentacion = true;
     }
 
@@ -393,7 +407,8 @@ export class GeneradorCodigoTurno {
         ultimoTurno.codigo_turno.split("-")[1] || "0",
         10
       );
-      numero = numeroActual + 1;
+      // Al llegar a 999 vuelve a 001 (los primeros ya fueron atendidos y borrados)
+      numero = numeroActual >= 999 ? 1 : numeroActual + 1;
     }
 
     const codigoTurno = `${prefijo}-${String(numero).padStart(3, "0")}`;
