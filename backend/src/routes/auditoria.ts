@@ -1,4 +1,4 @@
-// backend/src/routes/auditoria.ts
+﻿// backend/src/routes/auditoria.ts
 // Rutas de auditoría y cumplimiento HABEAS DATA
 
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
@@ -17,9 +17,9 @@ export async function auditRouter(fastify: FastifyInstance) {
   }>(
     "/:sedeId/logs",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
-        const context = (request as any).context;
+        const context = (request as any).requestCtx;
 
         if (
           context?.rol !== "COORDINADOR_SEDE" &&
@@ -87,8 +87,17 @@ export async function auditRouter(fastify: FastifyInstance) {
   fastify.get<{ Params: { sedeId: string; turnoId: string } }>(
     "/:sedeId/turno/:turnoId",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
+        const context = (request as any).requestCtx;
+
+        if (
+          context?.rol !== "COORDINADOR_SEDE" &&
+          context?.rol !== "SUPERADMIN"
+        ) {
+          throw new Error("No tiene permiso para ver auditoría");
+        }
+
         const historial = await AuditLogService.obtenerLogsPorTurno(
           request.params.turnoId
         );
@@ -111,9 +120,9 @@ export async function auditRouter(fastify: FastifyInstance) {
   fastify.get<{ Params: { sedeId: string; usuarioId: string } }>(
     "/:sedeId/usuario/:usuarioId",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
-        const context = (request as any).context;
+        const context = (request as any).requestCtx;
 
         if (
           context?.rol !== "COORDINADOR_SEDE" &&
@@ -148,9 +157,9 @@ export async function auditRouter(fastify: FastifyInstance) {
   }>(
     "/:sedeId/reporte",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
-        const context = (request as any).context;
+        const context = (request as any).requestCtx;
 
         if (
           context?.rol !== "COORDINADOR_SEDE" &&
@@ -197,9 +206,9 @@ export async function auditRouter(fastify: FastifyInstance) {
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/anomalias",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
-        const context = (request as any).context;
+        const context = (request as any).requestCtx;
 
         if (
           context?.rol !== "COORDINADOR_SEDE" &&
@@ -235,9 +244,9 @@ export async function auditRouter(fastify: FastifyInstance) {
   fastify.post<{ Params: { sedeId: string } }>(
     "/:sedeId/exportar",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
-        const context = (request as any).context;
+        const context = (request as any).requestCtx;
 
         if (
           context?.rol !== "COORDINADOR_SEDE" &&
@@ -288,3 +297,4 @@ export async function auditRouter(fastify: FastifyInstance) {
     }
   );
 }
+

@@ -1,4 +1,4 @@
-// backend/src/routes/consultorios.ts
+﻿// backend/src/routes/consultorios.ts
 // Rutas para dashboard de consultorios
 
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
@@ -14,9 +14,9 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/pendientes",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
-        const context = (request as any).context;
+        const context = (request as any).requestCtx;
 
         // Obtener consultorio del usuario
         const usuario = await prisma.usuario.findUnique({
@@ -29,41 +29,60 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
         });
 
         if (!usuario?.consultoriosAsignados.length) {
-          throw new Error("No tiene consultorio asignado");
+          // Permitir acceso sin consultorio — el panel mostrará un mensaje informativo
+          return reply.code(200).send({
+            success: true,
+            data: null,
+            timestamp: new Date(),
+          });
         }
 
         const consultorioId = usuario.consultoriosAsignados[0].id;
 
-        // Obtener turnos pendientes
-        const turnos = await prisma.turno.findMany({
-          where: {
-            consultorio_id: consultorioId,
-            estado: {
-              in: [
-                "DERIVADO_CONSULTORIO",
-                "LLAMADO_CONSULTORIO",
-                "LLEGO_CONSULTORIO",
-              ],
+        // Obtener turnos pendientes (cola) y el turno en atención actual (EN_CONSULTA)
+        const [turnos, turnosEnConsulta] = await Promise.all([
+          prisma.turno.findMany({
+            where: {
+              consultorio_id: consultorioId,
+              estado: {
+                in: [
+                  "DERIVADO_CONSULTORIO",
+                  "LLAMADO_CONSULTORIO",
+                  "LLEGO_CONSULTORIO",
+                ],
+              },
             },
-          },
-          include: {
-            paciente: true,
-          },
-          orderBy: [{ es_prioritario: "desc" }, { creado_en: "asc" }],
-        });
+            include: { paciente: true },
+            orderBy: [{ es_prioritario: "desc" }, { creado_en: "asc" }],
+          }),
+          prisma.turno.findFirst({
+            where: { consultorio_id: consultorioId, estado: "EN_CONSULTA" },
+            include: { paciente: true },
+            orderBy: { tiempo_inicio_atencion: "desc" },
+          }),
+        ]);
 
-        const pendientes = turnos.map((t) => ({
+        const mapearTurno = (t: any) => ({
           id: t.id,
           codigo_turno: t.codigo_turno,
           paciente_nombre: t.paciente.nombre_completo,
+          paciente_documento: `${t.paciente.tipo_documento} ${t.paciente.numero_documento}`,
+          paciente_fecha_nacimiento: t.paciente.fecha_nacimiento,
           tipo_servicio: t.tipo_servicio,
+          tiene_cita: t.tiene_cita,
+          numero_cita: t.numero_cita,
           es_prioritario: t.es_prioritario,
+          observaciones: t.observaciones,
           estado: t.estado,
-          tiempo_espera_minutos: Math.floor(
-            (Date.now() - t.creado_en.getTime()) / 60000
-          ),
+          tiempo_espera_minutos: Math.floor((Date.now() - t.creado_en.getTime()) / 60000),
+          tiempo_atencion_segundos: t.tiempo_inicio_atencion
+            ? Math.floor((Date.now() - t.tiempo_inicio_atencion.getTime()) / 1000)
+            : 0,
           creado_en: t.creado_en,
-        }));
+        });
+
+        const pendientes = turnos.map(mapearTurno);
+        const en_atencion = turnosEnConsulta ? mapearTurno(turnosEnConsulta) : null;
 
         return reply.code(200).send({
           success: true,
@@ -74,6 +93,7 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
               especialidad: usuario.consultoriosAsignados[0].especialidad,
             },
             pendientes,
+            en_atencion,
             total: pendientes.length,
           },
           timestamp: new Date(),
@@ -91,9 +111,27 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
   fastify.post<{ Params: { consultorioId: string } }>(
     "/:consultorioId/llamar",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const usuarioId = request.user.sub;
+
+        // Verificar capacidad: solo 1 paciente activo por consultorio
+        const turnoActivo = await prisma.turno.findFirst({
+          where: {
+            consultorio_id: request.params.consultorioId,
+            estado: { in: ["LLAMADO_CONSULTORIO", "EN_CONSULTA"] },
+          },
+        });
+        if (turnoActivo) {
+          const msg = turnoActivo.estado === "EN_CONSULTA"
+            ? "Ya tiene una consulta en curso. Finalícela antes de llamar al siguiente paciente."
+            : "Ya hay un paciente llamado. Confirme su llegada o márquelo como no presentado antes de llamar a otro.";
+          return reply.code(409).send({
+            success: false,
+            error: { code: "CONSULTORIO_OCUPADO", message: msg },
+            timestamp: new Date(),
+          });
+        }
 
         // Obtener el siguiente turno en DERIVADO_CONSULTORIO
         const turno = await prisma.turno.findFirst({
@@ -184,7 +222,7 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
   fastify.post<{ Params: { consultorioId: string; turnoId: string } }>(
     "/:consultorioId/iniciar/:turnoId",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const usuarioId = request.user.sub;
 
@@ -195,6 +233,31 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
 
         if (!turno) {
           throw new Error("Turno no encontrado");
+        }
+
+        // El turno debe pertenecer a este consultorio
+        if (turno.consultorio_id !== request.params.consultorioId) {
+          return reply.code(400).send({
+            success: false,
+            error: { code: "TURNO_NO_PERTENECE", message: "El turno no pertenece a este consultorio." },
+            timestamp: new Date(),
+          });
+        }
+
+        // Capacidad: solo 1 consulta en curso por consultorio
+        const enConsulta = await prisma.turno.findFirst({
+          where: {
+            consultorio_id: request.params.consultorioId,
+            estado: "EN_CONSULTA",
+            id: { not: request.params.turnoId },
+          },
+        });
+        if (enConsulta) {
+          return reply.code(409).send({
+            success: false,
+            error: { code: "CONSULTORIO_OCUPADO", message: "Ya tiene una consulta en curso. Finalícela antes de iniciar otra." },
+            timestamp: new Date(),
+          });
         }
 
         const turnoActualizado = await TurnoService.cambiarEstado(
@@ -228,6 +291,16 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
           source: "backend",
         });
 
+        // Emitir a TV: consultorio ocupado
+        const consultorioInfo = await prisma.consultorio.findUnique({ where: { id: request.params.consultorioId } });
+        io.to(`tv:${turno.sede_id}`).emit("tv:en_atencion", {
+          tipo: "tv:en_atencion",
+          sedeId: turno.sede_id,
+          data: { codigo_turno: turno.codigo_turno, destino: consultorioInfo?.nombre || "CONSULTORIO", timestamp: new Date() },
+          timestamp: new Date(),
+          source: "backend",
+        });
+
         return reply.code(200).send({
           success: true,
           data: turnoActualizado,
@@ -246,7 +319,7 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
   fastify.post<{ Params: { consultorioId: string; turnoId: string } }>(
     "/:consultorioId/completar/:turnoId",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const usuarioId = request.user.sub;
 
@@ -299,6 +372,15 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
           source: "backend",
         });
 
+        // Emitir a TV: turno completado
+        io.to(`tv:${turno.sede_id}`).emit("tv:libre", {
+          tipo: "tv:libre",
+          sedeId: turno.sede_id,
+          data: { codigo_turno: turno.codigo_turno, timestamp: new Date() },
+          timestamp: new Date(),
+          source: "backend",
+        });
+
         return reply.code(200).send({
           success: true,
           data: turnoActualizado,
@@ -317,7 +399,7 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/todos",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const consultorios = await prisma.consultorio.findMany({
           where: { sede_id: request.params.sedeId },
@@ -333,6 +415,7 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
           nombre: c.nombre,
           especialidad: c.especialidad,
           profesional: c.usuario?.nombre || c.profesional,
+          usuario_id: c.usuario_id,
           estado: c.estado,
           acepta_directo: c.acepta_directo,
         }));
@@ -348,3 +431,4 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
     }
   );
 }
+

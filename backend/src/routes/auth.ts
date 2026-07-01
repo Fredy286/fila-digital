@@ -14,7 +14,7 @@ export async function authRouter(fastify: FastifyInstance) {
    */
   fastify.post<{ Body: any }>(
     "/login",
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         // Validar entrada
         const datos = loginSchema.parse(request.body);
@@ -46,11 +46,11 @@ export async function authRouter(fastify: FastifyInstance) {
         });
       } catch (error) {
         // Auditar fallo
-        if (request.body?.email) {
+        if ((request.body as any)?.email) {
           await AuditLogService.log({
             accion: "LOGIN_FALLIDO",
             entidad: "usuario",
-            entidad_id: request.body.email,
+            entidad_id: (request.body as any)?.email ?? "unknown",
             ip_origen: request.ip,
             user_agent: request.headers["user-agent"],
             metodo_http: "POST",
@@ -74,7 +74,7 @@ export async function authRouter(fastify: FastifyInstance) {
    */
   fastify.post<{ Body: any }>(
     "/refresh",
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const datos = refreshTokenSchema.parse(request.body);
         const resultado = await AuthService.refreshToken(
@@ -103,7 +103,7 @@ export async function authRouter(fastify: FastifyInstance) {
   fastify.post<{}>(
     "/logout",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const usuarioId = request.user.sub;
 
@@ -140,7 +140,7 @@ export async function authRouter(fastify: FastifyInstance) {
   fastify.get<{}>(
     "/me",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const usuarioId = request.user.sub;
         const usuario = await AuthService.obtenerUsuarioActual(usuarioId);
@@ -163,10 +163,10 @@ export async function authRouter(fastify: FastifyInstance) {
   fastify.post<{ Body: any }>(
     "/cambiar-password",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const usuarioId = request.user.sub;
-        const { password_actual, password_nueva } = request.body;
+        const { password_actual, password_nueva } = request.body as any;
 
         if (!password_actual || !password_nueva) {
           throw new ValidationError("Contraseñas requeridas");

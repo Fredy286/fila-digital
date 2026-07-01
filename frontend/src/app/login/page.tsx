@@ -1,6 +1,3 @@
-// frontend/src/app/login/page.tsx
-// Página de autenticación
-
 "use client";
 
 import { useState } from "react";
@@ -25,13 +22,11 @@ export default function LoginPage() {
     try {
       const resultado = await login(email, password);
 
-      // Guardar tokens en localStorage (access_token para que api.ts lo lea)
       localStorage.setItem("access_token", resultado.accessToken);
       localStorage.setItem("refresh_token", resultado.refreshToken);
       const sedeId = resultado.usuario.sedeRoles?.[0]?.sede?.id || "";
       if (sedeId) localStorage.setItem("sedeId", sedeId);
 
-      // Redirigir según rol
       const rol = resultado.usuario.sedeRoles?.[0]?.rol?.nombre;
       if (rol === "SUPERADMIN" || rol === "COORDINADOR_SEDE") {
         router.push("/admin");
@@ -54,20 +49,30 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-600 via-blue-500 to-indigo-600 flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
+    <div className="relative min-h-screen bg-transparent flex items-center justify-center p-4 overflow-hidden">
+      {/* Decoración de fondo */}
+      <div className="pointer-events-none absolute inset-0">
+        <div className="absolute -top-24 -left-24 w-80 h-80 rounded-full bg-blue-200/40 blur-3xl" />
+        <div className="absolute -bottom-20 -right-20 w-72 h-72 rounded-full bg-indigo-200/40 blur-3xl" />
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-40 rounded-full bg-blue-100/30 blur-2xl" />
+      </div>
+
+      <div className="relative w-full max-w-md">
         {/* Card principal */}
-        <div className="bg-white rounded-2xl shadow-2xl p-8">
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8">
           {/* Logo */}
           <div className="text-center mb-8">
-            <div className="text-6xl mb-3">🏥</div>
-            <h1 className="text-3xl font-bold text-gray-800">Fila Digital</h1>
-            <p className="text-gray-600 mt-2">Portal de personal clínico</p>
+            <div className="w-16 h-16 bg-blue-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+              <svg className="w-8 h-8 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+              </svg>
+            </div>
+            <h1 className="text-2xl font-bold text-gray-900">Fila Digital</h1>
+            <p className="text-gray-500 mt-1 text-sm">Portal de personal clínico</p>
           </div>
 
           {/* Formulario */}
           <form onSubmit={handleLogin} className="space-y-4">
-            {/* Email */}
             <div>
               <label className="block text-sm font-semibold text-gray-700 mb-2">
                 📧 Email
@@ -77,12 +82,11 @@ export default function LoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="usuario@clinica.local"
-                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
+                className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50"
                 required
               />
             </div>
 
-            {/* Contraseña */}
             <div>
               <label className="block text-sm font-semibold text-gray-700 mb-2">
                 🔐 Contraseña
@@ -93,7 +97,7 @@ export default function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50"
                   required
                 />
                 <button
@@ -106,69 +110,40 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {/* Error */}
             {error && (
-              <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded text-sm text-red-700">
+              <div className="bg-red-50 border border-red-200 p-4 rounded-xl text-sm text-red-700">
                 ❌ {error}
               </div>
             )}
 
-            {/* Botón login */}
             <button
               type="submit"
               disabled={cargando || !email || !password}
-              className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold py-3 rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed mt-6"
+              className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold py-3 rounded-xl transition disabled:opacity-50 disabled:cursor-not-allowed mt-2"
             >
               {cargando ? "Ingresando..." : "Ingresar"}
             </button>
           </form>
 
-          {/* Separador */}
-          <div className="relative my-6">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-gray-300"></div>
-            </div>
-            <div className="relative flex justify-center text-sm">
-              <span className="px-2 bg-white text-gray-600">O accede con</span>
-            </div>
-          </div>
-
-          {/* Credenciales de prueba */}
-          <div className="bg-blue-50 rounded-lg p-4 space-y-3">
-            <p className="text-sm font-semibold text-gray-800 mb-3">
-              🧪 Credenciales de prueba:
-            </p>
-            <div className="space-y-2">
-              <div className="text-xs">
-                <p className="font-semibold text-gray-700">Admisiones:</p>
-                <p className="text-gray-600 font-mono">j.lopez@admisiones.local</p>
-                <p className="text-gray-600 font-mono">Admin123!@#</p>
-              </div>
-              <div className="text-xs">
-                <p className="font-semibold text-gray-700 mt-3">Consultorio:</p>
-                <p className="text-gray-600 font-mono">dr.perez@consultorio.local</p>
-                <p className="text-gray-600 font-mono">Admin123!@#</p>
-              </div>
-              <div className="text-xs">
-                <p className="font-semibold text-gray-700 mt-3">Admin:</p>
-                <p className="text-gray-600 font-mono">admin@fila-digital.local</p>
-                <p className="text-gray-600 font-mono">Admin123!@#</p>
-              </div>
-            </div>
+          {/* Acceso admin */}
+          <div className="mt-6 bg-blue-50 border border-blue-100 rounded-xl p-4">
+            <p className="text-xs font-semibold text-gray-700 mb-2">🔑 Acceso administrador:</p>
+            <p className="text-xs text-gray-500 font-mono">admin@fila-digital.local</p>
+            <p className="text-xs text-gray-500 font-mono">Admin123!@#</p>
           </div>
 
           {/* Footer */}
-          <div className="mt-6 text-center text-xs text-gray-500">
-            <p>Fila Digital v1.0 | Sistema de turnos sin filas</p>
-            <p className="mt-1">Clínica Famisanar - Bucaramanga, Colombia</p>
+          <div className="mt-6 text-center text-xs text-gray-400">
+            <p>Fila Digital v1.0 — Sistema de gestión de turnos</p>
+            <p className="mt-1">Piedecuesta, Santander</p>
           </div>
         </div>
 
         {/* Link paciente */}
-        <div className="mt-6 text-center">
-          <p className="text-white text-sm">
-            ¿Eres paciente?
-            <a href="/paciente" className="ml-2 font-semibold hover:underline">
+        <div className="mt-5 text-center">
+          <p className="text-gray-500 text-sm">
+            ¿Eres paciente?{" "}
+            <a href="/paciente" className="text-blue-600 font-semibold hover:underline">
               Solicitar turno →
             </a>
           </p>

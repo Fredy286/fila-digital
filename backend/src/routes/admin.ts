@@ -210,7 +210,21 @@ export async function adminRouter(fastify: FastifyInstance) {
         });
       }
 
-      await prisma.usuarioSedeRol.deleteMany({ where: { usuario_id: request.params.id } });
+      // Verificar existencia para devolver 404 en lugar de un 500 no controlado
+      const usuarioExiste = await prisma.usuario.findUnique({
+        where: { id: request.params.id },
+        select: { id: true },
+      });
+      if (!usuarioExiste) {
+        return reply.code(404).send({
+          success: false,
+          error: { message: "Usuario no encontrado" },
+          timestamp: new Date(),
+        });
+      }
+
+      // Los UsuarioSedeRol se borran en cascada (onDelete: Cascade en el schema),
+      // de forma atómica a nivel de base de datos. No hace falta el deleteMany manual.
       await prisma.usuario.delete({ where: { id: request.params.id } });
 
       return reply.send({ success: true, message: "Usuario eliminado", timestamp: new Date() });
@@ -423,27 +437,39 @@ export async function adminRouter(fastify: FastifyInstance) {
         });
       }
 
-      // Bloquear si hay turnos activos (no terminales) apuntando a este consultorio
-      const turnosActivos = await prisma.turno.count({
-        where: {
-          consultorio_id: request.params.id,
-          estado: { notIn: ["COMPLETADO", "CANCELADO", "NO_SHOW", "DEVUELTO_ADMISIONES"] },
-        },
-      });
-      if (turnosActivos > 0) {
-        return reply.code(400).send({
-          success: false,
-          error: { message: "Hay pacientes activos en este consultorio. Espere a que terminen." },
+      // Verificación de turnos activos + limpieza de FK + borrado, de forma ATÓMICA
+      // para evitar que una derivación concurrente deje un turno apuntando a un
+      // consultorio recién eliminado.
+      try {
+        await prisma.$transaction(async (tx) => {
+          const turnosActivos = await tx.turno.count({
+            where: {
+              consultorio_id: request.params.id,
+              estado: { notIn: ["COMPLETADO", "CANCELADO", "NO_SHOW", "DEVUELTO_ADMISIONES"] },
+            },
+          });
+          if (turnosActivos > 0) {
+            const e: any = new Error("CONSULTORIO_CON_TURNOS_ACTIVOS");
+            e.statusCode = 400;
+            e.publicMessage = "Hay pacientes activos en este consultorio. Espere a que terminen.";
+            throw e;
+          }
+          await tx.turno.updateMany({
+            where: { consultorio_id: request.params.id },
+            data: { consultorio_id: null },
+          });
+          await tx.consultorio.delete({ where: { id: request.params.id } });
         });
+      } catch (e: any) {
+        if (e?.statusCode === 400) {
+          return reply.code(400).send({
+            success: false,
+            error: { message: e.publicMessage },
+            timestamp: new Date(),
+          });
+        }
+        throw e;
       }
-
-      // Limpiar referencias históricas antes de eliminar (evita error de FK)
-      await prisma.turno.updateMany({
-        where: { consultorio_id: request.params.id },
-        data: { consultorio_id: null },
-      });
-
-      await prisma.consultorio.delete({ where: { id: request.params.id } });
 
       return reply.send({ success: true, message: "Consultorio eliminado", timestamp: new Date() });
     }
@@ -582,27 +608,37 @@ export async function adminRouter(fastify: FastifyInstance) {
         });
       }
 
-      // Bloquear si hay turnos activos apuntando a este módulo
-      const turnosActivosModulo = await prisma.turno.count({
-        where: {
-          modulo_id: request.params.id,
-          estado: { notIn: ["COMPLETADO", "CANCELADO", "NO_SHOW"] },
-        },
-      });
-      if (turnosActivosModulo > 0) {
-        return reply.code(400).send({
-          success: false,
-          error: { message: "Hay turnos activos en este módulo. Espere a que terminen." },
+      // Verificación de turnos activos + limpieza de FK + borrado, de forma ATÓMICA
+      try {
+        await prisma.$transaction(async (tx) => {
+          const turnosActivosModulo = await tx.turno.count({
+            where: {
+              modulo_id: request.params.id,
+              estado: { notIn: ["COMPLETADO", "CANCELADO", "NO_SHOW"] },
+            },
+          });
+          if (turnosActivosModulo > 0) {
+            const e: any = new Error("MODULO_CON_TURNOS_ACTIVOS");
+            e.statusCode = 400;
+            e.publicMessage = "Hay turnos activos en este módulo. Espere a que terminen.";
+            throw e;
+          }
+          await tx.turno.updateMany({
+            where: { modulo_id: request.params.id },
+            data: { modulo_id: null },
+          });
+          await tx.moduloAdmision.delete({ where: { id: request.params.id } });
         });
+      } catch (e: any) {
+        if (e?.statusCode === 400) {
+          return reply.code(400).send({
+            success: false,
+            error: { message: e.publicMessage },
+            timestamp: new Date(),
+          });
+        }
+        throw e;
       }
-
-      // Limpiar referencias históricas antes de eliminar (evita error de FK)
-      await prisma.turno.updateMany({
-        where: { modulo_id: request.params.id },
-        data: { modulo_id: null },
-      });
-
-      await prisma.moduloAdmision.delete({ where: { id: request.params.id } });
 
       return reply.send({ success: true, message: "Módulo eliminado", timestamp: new Date() });
     }
@@ -630,7 +666,7 @@ export async function adminRouter(fastify: FastifyInstance) {
       prisma.turno.deleteMany({
         where: {
           sede_id: request.params.sedeId,
-          estado: { in: ["COMPLETADO", "CANCELADO", "NO_SHOW"] },
+          estado: { in: ["COMPLETADO", "REGISTRADO", "CANCELADO", "NO_SHOW"] },
           creado_en: { lt: hace31dias },
         },
       }).catch(() => { /* ignorar errores de limpieza */ });
@@ -685,12 +721,13 @@ export async function adminRouter(fastify: FastifyInstance) {
     { onRequest: [fastify.authenticate] },
     async (request, reply) => {
       const rol = getRol(request);
-      verificarCoordinadorOSuperAdmin(rol);
+      // Solo el SUPERADMIN puede borrar el historial (el coordinador solo lo consulta)
+      verificarSuperAdmin(rol);
 
       const { count } = await prisma.turno.deleteMany({
         where: {
           sede_id: request.params.sedeId,
-          estado: { in: ["COMPLETADO", "CANCELADO", "NO_SHOW"] },
+          estado: { in: ["COMPLETADO", "REGISTRADO", "CANCELADO", "NO_SHOW"] },
         },
       });
 

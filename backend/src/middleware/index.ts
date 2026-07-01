@@ -3,6 +3,7 @@
 
 import { FastifyRequest, FastifyReply, FastifyError } from "fastify";
 import pino from "pino";
+import { ZodError } from "zod";
 import { DomainError, ValidationError, RequestContext } from "../types";
 import { AuditLogService } from "../services/auditLogService";
 
@@ -39,10 +40,11 @@ export const errorHandler = async (
 
   // Auditar intento fallido si aplica
   try {
-    if (request.user && request.context) {
+    const reqUser = request.user as any;
+    if (reqUser && (request as any).requestCtx) {
       await AuditLogService.log({
-        usuario_id: request.user.sub,
-        sede_id: request.context.sedeId,
+        usuario_id: reqUser.sub,
+        sede_id: (request as any).requestCtx?.sedeId,
         accion: "API_ERROR",
         entidad: request.url,
         entidad_id: requestId,
@@ -59,7 +61,7 @@ export const errorHandler = async (
       });
     }
   } catch (auditError) {
-    logger.error("Error escribiendo audit log", auditError);
+    logger.error({ err: auditError }, "Error escribiendo audit log");
   }
 
   // Construir respuesta
@@ -78,8 +80,23 @@ export const errorHandler = async (
     errorCode = "VALIDATION_ERROR";
     errorMessage = error.message;
     errorDetails = error.details;
-  } else if (error.statusCode) {
-    statusCode = error.statusCode;
+  } else if (error instanceof ZodError) {
+    statusCode = 400;
+    errorCode = "VALIDATION_ERROR";
+    const firstError = error.errors[0];
+    const campo = firstError?.path?.join(".") || "campo";
+    const mensajesCampo: Record<string, string> = {
+      fecha_nacimiento: "La fecha de nacimiento no es válida",
+      numero_documento: "El número de documento no es válido",
+      tipo_documento: "El tipo de documento no es válido",
+      nombre_completo: "El nombre completo es requerido",
+      tipo_servicio: "El tipo de servicio no es válido",
+      informacion_adicional: "La información adicional es demasiado larga (máx. 500 caracteres)",
+    };
+    errorMessage = mensajesCampo[campo] || `${campo}: ${firstError?.message || "valor inválido"}`;
+    errorDetails = error.errors.map((e) => ({ campo: e.path.join("."), mensaje: e.message }));
+  } else if ((error as any).statusCode) {
+    statusCode = (error as any).statusCode;
     errorMessage = error.message;
   }
 
@@ -168,11 +185,11 @@ export const requestContext = async (request: FastifyRequest) => {
     };
 
     // Adjuntar al request
-    (request as any).context = context;
+    (request as any).requestCtx = context;
   } catch (error) {
     // No tiene token o token inválido — es normal para algunas rutas públicas
     // Se validará en cada ruta que lo requiera
-    (request as any).context = undefined;
+    (request as any).requestCtx = undefined;
   }
 };
 
@@ -235,7 +252,7 @@ export const requireAuth = async (request: FastifyRequest, reply: FastifyReply) 
     await request.jwtVerify();
 
     // Verificar que hay contexto
-    if (!(request as any).context) {
+    if (!(request as any).requestCtx) {
       throw new Error("No context found");
     }
   } catch (error) {
@@ -261,7 +278,7 @@ export const requirePermission = (permission: string) => {
   return async (request: FastifyRequest, reply: FastifyReply) => {
     await requireAuth(request, reply);
 
-    const context = (request as any).context as RequestContext | undefined;
+    const context = (request as any).requestCtx as RequestContext | undefined;
 
     if (!context) {
       return reply.code(401).send({
@@ -301,8 +318,10 @@ export const requireSedeAccess = async (
 ) => {
   await requireAuth(request, reply);
 
-  const context = (request as any).context as RequestContext | undefined;
-  const sedeId = request.params.sedeId || request.query.sedeId;
+  const context = (request as any).requestCtx as RequestContext | undefined;
+  const params = request.params as any;
+  const query = request.query as any;
+  const sedeId = params?.sedeId || query?.sedeId;
 
   if (!context) {
     return reply.code(401).send({
@@ -341,7 +360,7 @@ export const requireRole = (rolesPermitidos: string[]) => {
   return async (request: FastifyRequest, reply: FastifyReply) => {
     await requireAuth(request, reply);
 
-    const context = (request as any).context as RequestContext | undefined;
+    const context = (request as any).requestCtx as RequestContext | undefined;
 
     if (!context) {
       return reply.code(401).send({

@@ -6,6 +6,18 @@ import { useAuthStore } from "@/lib/auth";
 import { apiClient } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { QRCodeCanvas } from "qrcode.react";
+
+const DIAS_SEMANA = [
+  { key: "lunes", label: "Lun" },
+  { key: "martes", label: "Mar" },
+  { key: "miercoles", label: "Mié" },
+  { key: "jueves", label: "Jue" },
+  { key: "viernes", label: "Vie" },
+  { key: "sabado", label: "Sáb" },
+  { key: "domingo", label: "Dom" },
+];
+const DIAS_DEFAULT = ["lunes", "martes", "miercoles", "jueves", "viernes"];
 
 type Tab =
   | "dashboard"
@@ -77,6 +89,7 @@ export default function AdminPage() {
   const [cargandoTv, setCargandoTv] = useState(false);
   const [tvCreada, setTvCreada] = useState<any>(null);
   const [urlCopiada, setUrlCopiada] = useState<string | null>(null);
+  const [mostrarQR, setMostrarQR] = useState(false);
 
   // Consultorios
   const [consultorios, setConsultorios] = useState<any[]>([]);
@@ -103,7 +116,7 @@ export default function AdminPage() {
   const [config, setConfig] = useState<any>(null);
   const [cargandoConfig, setCargandoConfig] = useState(false);
   const [editandoConfig, setEditandoConfig] = useState(false);
-  const [configEdit, setConfigEdit] = useState({ horario_inicio: "", horario_fin: "" });
+  const [configEdit, setConfigEdit] = useState<{ horario_inicio: string; horario_fin: string; dias_atencion: string[] }>({ horario_inicio: "", horario_fin: "", dias_atencion: DIAS_DEFAULT });
 
   // Historial (31 días) y Turnos del día (hoy solamente)
   const [historial, setHistorial] = useState<any[]>([]);
@@ -186,6 +199,18 @@ export default function AdminPage() {
       setTimeout(() => setUrlCopiada(null), 2000);
       toast.success("URL copiada al portapapeles");
     });
+  }
+
+  function descargarQR() {
+    const canvas = document.querySelector("#qr-paciente canvas") as HTMLCanvasElement | null;
+    if (!canvas) return;
+    const a = document.createElement("a");
+    a.href = canvas.toDataURL("image/png");
+    a.download = "qr-pacientes-fila-digital.png";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    toast.success("Código QR descargado");
   }
 
   // ── Consultorios ──
@@ -360,11 +385,17 @@ export default function AdminPage() {
     setCargandoConfig(true);
     try {
       const res = await apiClient.getConfiguracion(sedeId);
-      const data = res?.data || {};
+      const raw = res?.data || {};
+      // El backend devuelve cada clave como { valor, tipo }; aplanamos a su valor
+      const data: Record<string, any> = {};
+      for (const k in raw) {
+        data[k] = raw[k] && typeof raw[k] === "object" && "valor" in raw[k] ? raw[k].valor : raw[k];
+      }
       setConfig(data);
       setConfigEdit({
         horario_inicio: data.horario_inicio || "07:00",
         horario_fin: data.horario_fin || "18:00",
+        dias_atencion: Array.isArray(data.dias_atencion) && data.dias_atencion.length ? data.dias_atencion : DIAS_DEFAULT,
       });
     } catch { }
     finally { setCargandoConfig(false); }
@@ -373,14 +404,27 @@ export default function AdminPage() {
   useEffect(() => { if (tab === "config" && sedeId) cargarConfig(); }, [tab, sedeId, cargarConfig]);
 
   async function guardarHorario() {
+    if (!configEdit.horario_inicio || !configEdit.horario_fin) {
+      toast.error("Defina la hora de inicio y de fin");
+      return;
+    }
+    if (configEdit.horario_fin <= configEdit.horario_inicio) {
+      toast.error("La hora de fin debe ser mayor que la de inicio");
+      return;
+    }
+    if (!configEdit.dias_atencion.length) {
+      toast.error("Seleccione al menos un día de atención");
+      return;
+    }
     try {
       await Promise.all([
         apiClient.actualizarConfiguracion(sedeId, "horario_inicio", configEdit.horario_inicio),
         apiClient.actualizarConfiguracion(sedeId, "horario_fin", configEdit.horario_fin),
+        apiClient.actualizarConfiguracion(sedeId, "dias_atencion", configEdit.dias_atencion, "JSON"),
       ]);
       await cargarConfig();
       setEditandoConfig(false);
-      toast.success("Horario actualizado correctamente");
+      toast.success("Horario y días actualizados correctamente");
     } catch (e: any) { toast.error(e?.message || "Error al guardar"); }
   }
 
@@ -450,7 +494,7 @@ export default function AdminPage() {
   // Evitar flash de rol incorrecto durante hidratación
   if (!mounted) {
     return (
-      <div className="min-h-screen bg-gray-100 flex items-center justify-center">
+      <div className="min-h-screen bg-transparent flex items-center justify-center">
         <div className="animate-spin rounded-full h-14 w-14 border-4 border-purple-600 border-t-transparent" />
       </div>
     );
@@ -473,7 +517,7 @@ export default function AdminPage() {
   const TABS = esSuperAdmin ? [...TABS_BASE, ...TABS_SUPERADMIN] : TABS_BASE;
 
   return (
-    <div className="min-h-screen bg-gray-100">
+    <div className="min-h-screen bg-transparent">
       {/* ── Header ── */}
       <div className="bg-white shadow-sm px-6 py-4">
         <div className="max-w-7xl mx-auto flex justify-between items-center">
@@ -554,26 +598,80 @@ export default function AdminPage() {
                   </div>
                 )}
 
-                <h3 className="text-base font-bold text-gray-700 mb-4">Accesos rápidos</h3>
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                  {[
-                    { href: "/admisiones", icon: "🏪", title: "Panel Admisiones", desc: "Gestionar cola de espera" },
-                    { href: "/consultorio", icon: "🩺", title: "Panel Consultorio", desc: "Atender pacientes" },
-                    { href: "/paciente", icon: "🎫", title: "Registro manual", desc: "Generar turno manual" },
-                    { href: "#", icon: "📺", title: "Pantalla TV", desc: "Gestionar sesiones", onClick: () => setTab("tv") },
-                  ].map((item) => (
-                    <a key={item.title} href={item.href}
-                      onClick={item.onClick ? (e) => { e.preventDefault(); item.onClick!(); } : undefined}
-                      className="bg-white rounded-2xl shadow p-6 flex items-center gap-4 hover:shadow-md transition cursor-pointer"
-                    >
-                      <span className="text-4xl">{item.icon}</span>
-                      <div>
-                        <p className="font-bold text-gray-800">{item.title}</p>
-                        <p className="text-xs text-gray-500 mt-0.5">{item.desc}</p>
-                      </div>
-                    </a>
-                  ))}
-                </div>
+                {esSuperAdmin ? (
+                  <>
+                    <h3 className="text-base font-bold text-gray-700 mb-4">Accesos rápidos</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                      {[
+                        { href: "/admisiones", icon: "🏪", title: "Panel Admisiones", desc: "Gestionar cola de espera" },
+                        { href: "/consultorio", icon: "🩺", title: "Panel Consultorio", desc: "Atender pacientes" },
+                        { href: "/paciente", icon: "🎫", title: "Registro manual", desc: "Generar turno manual" },
+                        { href: "#", icon: "📺", title: "Pantalla TV", desc: "Gestionar sesiones", onClick: () => setTab("tv") },
+                      ].map((item) => (
+                        <a key={item.title} href={item.href}
+                          onClick={item.onClick ? (e) => { e.preventDefault(); item.onClick!(); } : undefined}
+                          className="bg-white rounded-2xl border border-slate-200/70 shadow-sm p-6 flex items-center gap-4 hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer"
+                        >
+                          <span className="text-4xl">{item.icon}</span>
+                          <div>
+                            <p className="font-bold text-gray-800">{item.title}</p>
+                            <p className="text-xs text-gray-500 mt-0.5">{item.desc}</p>
+                          </div>
+                        </a>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {/* Bienvenida del coordinador */}
+                    <div className="relative overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-br from-blue-50 via-white to-indigo-50 p-6 md:p-8 mb-6">
+                      <div className="absolute -right-4 -top-6 text-[130px] leading-none opacity-10 select-none pointer-events-none">🏥</div>
+                      <p className="text-blue-600 text-xs font-bold uppercase tracking-widest">Panel de coordinación</p>
+                      <h3 className="text-xl md:text-2xl font-black text-gray-800 mt-1">Bienvenido a Fila Digital</h3>
+                      <p className="text-gray-600 mt-2 max-w-2xl text-sm md:text-base leading-relaxed">
+                        Coordina la atención de tus pacientes en tiempo real: organiza la fila, asigna
+                        consultorios, supervisa los tiempos de espera y mantén todo bajo control desde un solo lugar.
+                      </p>
+                    </div>
+
+                    {/* Beneficios de la plataforma */}
+                    <h3 className="text-base font-bold text-gray-700 mb-4">¿Qué puedes hacer con la plataforma?</h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {[
+                        { icon: "⚡", title: "Todo en tiempo real", desc: "Turnos, llamados y pantallas se actualizan al instante para todo el equipo.", cls: "bg-blue-50 border-blue-100" },
+                        { icon: "📺", title: "Pantallas para sala", desc: "Genera enlaces de pantalla TV con llamado por sonido y código de turno.", cls: "bg-indigo-50 border-indigo-100" },
+                        { icon: "🎫", title: "Turnos por QR", desc: "Los pacientes piden su turno escaneando un código, sin filas en recepción.", cls: "bg-emerald-50 border-emerald-100" },
+                        { icon: "🩺", title: "Admisión y consultorios", desc: "Un paciente a la vez por módulo y consultorio: sin sobrecupos ni confusiones.", cls: "bg-teal-50 border-teal-100" },
+                        { icon: "📊", title: "Indicadores del día", desc: "Mide tiempos de espera y atención, ausencias y desempeño en vivo.", cls: "bg-violet-50 border-violet-100" },
+                        { icon: "🔒", title: "Trazabilidad total", desc: "Cada cambio queda registrado para auditoría y cumplimiento.", cls: "bg-amber-50 border-amber-100" },
+                      ].map((b) => (
+                        <div key={b.title} className="bg-white rounded-2xl border border-slate-200/70 shadow-sm p-5 hover:shadow-md hover:-translate-y-0.5 transition">
+                          <div className={`w-11 h-11 rounded-xl flex items-center justify-center text-2xl border mb-3 ${b.cls}`}>{b.icon}</div>
+                          <p className="font-bold text-gray-800">{b.title}</p>
+                          <p className="text-sm text-gray-500 mt-1 leading-relaxed">{b.desc}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Primeros pasos */}
+                    <div className="mt-6 bg-white rounded-2xl border border-slate-200/70 shadow-sm p-6">
+                      <h3 className="text-base font-bold text-gray-700 mb-4">Primeros pasos</h3>
+                      <ol className="space-y-3">
+                        {[
+                          "Revisa los módulos de admisión y los consultorios en sus pestañas.",
+                          "Asigna un médico a cada consultorio y un auxiliar a cada módulo.",
+                          "Genera el código QR para pacientes (pestaña Configuración) y colócalo en recepción.",
+                          "Crea una pantalla TV para la sala de espera (pestaña Pantalla TV).",
+                        ].map((paso, i) => (
+                          <li key={i} className="flex gap-3 items-start">
+                            <span className="shrink-0 w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center mt-0.5">{i + 1}</span>
+                            <span className="text-sm text-gray-600 leading-relaxed">{paso}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  </>
+                )}
               </>
             )}
           </div>
@@ -1029,10 +1127,12 @@ export default function AdminPage() {
                   className="px-4 py-2 border border-gray-300 text-gray-600 rounded-lg hover:bg-gray-50 text-sm font-semibold transition">
                   🔄 Actualizar
                 </button>
-                <button onClick={borrarHistorial} disabled={cargandoHistorial}
-                  className="px-5 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm font-semibold disabled:opacity-50 transition">
-                  🗑 Borrar historial
-                </button>
+                {esSuperAdmin && (
+                  <button onClick={borrarHistorial} disabled={cargandoHistorial}
+                    className="px-5 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm font-semibold disabled:opacity-50 transition">
+                    🗑 Borrar historial
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1115,6 +1215,22 @@ export default function AdminPage() {
                           className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-400 focus:border-transparent" />
                       </div>
                     </div>
+                    <div className="mb-4">
+                      <label className="block text-xs font-semibold text-gray-600 mb-2">Días de atención</label>
+                      <div className="flex flex-wrap gap-2">
+                        {DIAS_SEMANA.map((d) => {
+                          const activo = configEdit.dias_atencion.includes(d.key);
+                          return (
+                            <button key={d.key} type="button"
+                              onClick={() => setConfigEdit((c) => ({ ...c, dias_atencion: activo ? c.dias_atencion.filter((x) => x !== d.key) : [...c.dias_atencion, d.key] }))}
+                              className={`px-3 py-1.5 rounded-lg text-sm font-semibold border transition ${activo ? "bg-blue-600 text-white border-blue-600" : "bg-white text-gray-500 border-gray-300 hover:bg-gray-50"}`}>
+                              {d.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-xs text-gray-400 mt-2">Fuera de estos días y del horario, el formulario del paciente quedará bloqueado.</p>
+                    </div>
                     <div className="flex gap-2">
                       <button onClick={guardarHorario} className="flex-1 bg-blue-600 text-white py-2 rounded-lg font-semibold text-sm hover:bg-blue-700 transition">Guardar</button>
                       <button onClick={() => setEditandoConfig(false)} className="px-4 py-2 border border-gray-300 text-gray-600 rounded-lg text-sm hover:bg-gray-50 transition">Cancelar</button>
@@ -1126,22 +1242,49 @@ export default function AdminPage() {
                     <p className="text-gray-700 mt-1 font-mono text-xl">
                       {config?.horario_inicio || "00:00"} — {config?.horario_fin || "23:59"}
                     </p>
-                    <p className="text-xs text-gray-400 mt-1">Todos los días</p>
+                    <div className="flex flex-wrap gap-1.5 mt-3">
+                      {DIAS_SEMANA.map((d) => {
+                        const activo = Array.isArray(config?.dias_atencion) ? config.dias_atencion.includes(d.key) : true;
+                        return (
+                          <span key={d.key} className={`px-2 py-0.5 rounded-md text-xs font-semibold ${activo ? "bg-blue-100 text-blue-700" : "bg-gray-100 text-gray-400 line-through"}`}>
+                            {d.label}
+                          </span>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
 
               {/* QR Paciente */}
-              <div className="bg-white rounded-2xl shadow p-6">
-                <h3 className="font-bold text-gray-800 mb-4">🔗 Enlace QR para pacientes</h3>
-                <p className="text-sm text-gray-500 mb-3">Comparta este enlace o imprímalo como código QR en recepción:</p>
-                <div className="bg-gray-100 p-3 rounded-xl font-mono text-sm break-all text-gray-700 mb-3">
+              <div className="bg-white rounded-2xl border border-slate-200/70 shadow-sm p-6">
+                <h3 className="font-bold text-gray-800 mb-4">🔗 Enlace y QR para pacientes</h3>
+                <p className="text-sm text-gray-500 mb-3">Comparta este enlace o coloque el código QR en recepción para que los pacientes pidan su turno:</p>
+                <div className="bg-gray-50 border border-gray-100 p-3 rounded-xl font-mono text-sm break-all text-gray-700 mb-3">
                   {frontendUrl}/paciente
                 </div>
-                <button onClick={() => copiarUrl(`${frontendUrl}/paciente`, "paciente")}
-                  className="w-full py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 text-sm font-semibold transition">
-                  {urlCopiada === "paciente" ? "✓ ¡Copiado!" : "📋 Copiar enlace"}
-                </button>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button onClick={() => copiarUrl(`${frontendUrl}/paciente`, "paciente")}
+                    className="flex-1 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 text-sm font-semibold transition">
+                    {urlCopiada === "paciente" ? "✓ ¡Copiado!" : "📋 Copiar enlace"}
+                  </button>
+                  <button onClick={() => setMostrarQR((v) => !v)}
+                    className="flex-1 py-2.5 border border-blue-200 text-blue-700 bg-blue-50 rounded-xl hover:bg-blue-100 text-sm font-semibold transition">
+                    {mostrarQR ? "Ocultar QR" : "📱 Generar QR"}
+                  </button>
+                </div>
+                {mostrarQR && (
+                  <div className="mt-5 flex flex-col items-center gap-3 animate-scale-in">
+                    <div id="qr-paciente" className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+                      <QRCodeCanvas value={`${frontendUrl}/paciente`} size={216} level="M" marginSize={2} />
+                    </div>
+                    <p className="text-xs text-gray-400 text-center">Escanee con la cámara del celular para pedir un turno</p>
+                    <button onClick={descargarQR}
+                      className="py-2 px-5 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 text-sm font-semibold transition">
+                      ⬇️ Descargar PNG
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Estado del sistema (solo SUPERADMIN) */}

@@ -12,6 +12,7 @@ interface UseWebSocketOptions {
   moduloId?: string;
   consultorioId?: string;
   tvToken?: string;
+  tvSedeId?: string;
   onTurnoNuevo?: (turno: unknown) => void;
   onTurnoLlamado?: (data: unknown) => void;
   onTurnoEstadoCambio?: (data: unknown) => void;
@@ -24,12 +25,18 @@ export function useWebSocket(options: UseWebSocketOptions) {
   const [conectado, setConectado] = useState(false);
 
   useEffect(() => {
+    const token =
+      typeof window !== "undefined"
+        ? localStorage.getItem("access_token") || undefined
+        : undefined;
+
     const socket = io(WS_URL, {
       transports: ["websocket", "polling"],
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
       reconnectionDelayMax: 10000,
+      auth: token ? { token } : undefined,
     });
 
     socketRef.current = socket;
@@ -37,27 +44,24 @@ export function useWebSocket(options: UseWebSocketOptions) {
     socket.on("connect", () => {
       setConectado(true);
 
-      // Unirse a sala de sede
-      if (options.sedeId) {
-        socket.emit("join:sede", options.sedeId);
-      }
-      // Unirse a sala de módulo
+      // Unirse a sala de módulo (admisiones)
       if (options.moduloId) {
-        socket.emit("join:modulo", options.moduloId);
+        socket.emit("admisiones:registrar-modulo", { modulo_id: options.moduloId });
       }
-      // Unirse a sala de consultorio
+
+      // Unirse a consultorio específico
       if (options.consultorioId) {
-        socket.emit("join:consultorio", options.consultorioId);
+        socket.emit("consultorio:registrar", { consultorio_id: options.consultorioId });
       }
-      // Unirse a sala TV
-      if (options.tvToken) {
-        socket.emit("join:tv", options.tvToken);
+
+      // Conectar pantalla TV
+      if (options.tvToken && options.tvSedeId) {
+        socket.emit("tv:conectar", { token: options.tvToken, sede_id: options.tvSedeId });
       }
     });
 
     socket.on("disconnect", () => setConectado(false));
 
-    // Eventos del sistema
     if (options.onTurnoNuevo) {
       socket.on("turno:nuevo", options.onTurnoNuevo);
     }
@@ -78,7 +82,7 @@ export function useWebSocket(options: UseWebSocketOptions) {
       socket.disconnect();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [options.sedeId, options.moduloId, options.consultorioId, options.tvToken]);
+  }, [options.sedeId, options.moduloId, options.consultorioId, options.tvToken, options.tvSedeId]);
 
   const emit = useCallback((event: string, data?: unknown) => {
     socketRef.current?.emit(event, data);

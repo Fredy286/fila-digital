@@ -80,27 +80,16 @@ export const crearTurnoSchema = z.object({
 
   // Cita
   tiene_cita: z.boolean(),
-  numero_cita: z
-    .string()
-    .max(30, "Número de cita muy largo")
-    .optional()
-    .refine(
-      (val, ctx) => {
-        // Si tiene_cita es true, numero_cita es obligatorio
-        const { tiene_cita } = ctx.parent as { tiene_cita: boolean };
-        if (tiene_cita && !val) {
-          return false;
-        }
-        return true;
-      },
-      "Número de cita es obligatorio si seleccionó que tiene cita"
-    ),
+  numero_cita: z.string().max(30, "Número de cita muy largo").optional(),
 
   // Prioridad
   es_prioritario: z.boolean(),
   tipo_prioridad: z
     .enum(["ADULTO_MAYOR", "MATERNA", "DISCAPACIDAD", "NINGUNO"])
     .default("NINGUNO"),
+
+  // Información adicional del paciente (motivo, síntomas, etc.)
+  informacion_adicional: z.string().max(500).optional(),
 
   // Consentimiento (crítico para HABEAS DATA)
   consentimiento: z
@@ -118,7 +107,7 @@ export type CrearTurnoInput = z.infer<typeof crearTurnoSchema>;
 // ============================================================================
 
 export const cambiarEstadoTurnoSchema = z.object({
-  nuevo_estado: z.enum(Object.values(EstadoTurno) as [string, ...string[]], {
+  nuevo_estado: z.nativeEnum(EstadoTurno, {
     errorMap: () => ({ message: "Estado de turno inválido" }),
   }),
   observacion: z.string().max(500).optional(),
@@ -340,17 +329,17 @@ export function validarTransicionEstado(
   estadoNuevo: EstadoTurno
 ): boolean {
   const transicionesValidas: Record<EstadoTurno, EstadoTurno[]> = {
-    EN_ESPERA: ["LLAMADO", "CANCELADO"],
-    LLAMADO: ["LLEGO_MODULO", "NO_SHOW"],
+    EN_ESPERA: ["LLAMADO", "DERIVADO_CONSULTORIO", "CANCELADO"],
+    LLAMADO: ["LLEGO_MODULO", "EN_ADMISIONES", "EN_ESPERA", "NO_SHOW", "CANCELADO"],
     LLEGO_MODULO: ["EN_ADMISIONES", "CANCELADO"],
-    EN_ADMISIONES: ["REGISTRADO", "CANCELADO"],
+    EN_ADMISIONES: ["REGISTRADO", "DERIVADO_CONSULTORIO", "EN_ESPERA", "CANCELADO"],
     REGISTRADO: ["DERIVADO_CONSULTORIO", "CANCELADO"],
-    DERIVADO_CONSULTORIO: ["LLAMADO_CONSULTORIO"],
-    LLAMADO_CONSULTORIO: ["LLEGO_CONSULTORIO", "NO_SHOW"],
+    DERIVADO_CONSULTORIO: ["LLAMADO_CONSULTORIO", "EN_CONSULTA"],
+    LLAMADO_CONSULTORIO: ["LLEGO_CONSULTORIO", "EN_CONSULTA", "LLAMADO_CONSULTORIO", "NO_SHOW"],
     LLEGO_CONSULTORIO: ["EN_CONSULTA", "CANCELADO"],
     EN_CONSULTA: ["COMPLETADO", "DEVUELTO_ADMISIONES"],
     COMPLETADO: [],
-    DEVUELTO_ADMISIONES: ["LLAMADO"],
+    DEVUELTO_ADMISIONES: ["LLAMADO", "REGISTRADO", "DERIVADO_CONSULTORIO", "EN_ESPERA", "CANCELADO"],
     CANCELADO: [],
     NO_SHOW: [],
   };

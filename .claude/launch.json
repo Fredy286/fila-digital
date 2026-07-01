@@ -1,1 +1,19 @@
-﻿{"version":"0.0.1","configurations":[{"name":"frontend","runtimeExecutable":"powershell","runtimeArgs":["-Command","Set-Location frontend; node node_modules/next/dist/bin/next dev"],"port":3000}]}
+﻿{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "frontend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
+      "port": 3000,
+      "cwd": "C:\\\\Users\\\\fredy\\\\OneDrive\\\\Documentos\\\\fila-digital\\\\frontend"
+    },
+    {
+      "name": "backend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
+      "port": 3001,
+      "cwd": "C:\\\\Users\\\\fredy\\\\OneDrive\\\\Documentos\\\\fila-digital\\\\backend"
+    }
+  ]
+}

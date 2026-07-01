@@ -72,6 +72,15 @@ export class ClasificadorTurno {
     const tipoPrioridad =
       datos.tipo_prioridad || ("NINGUNO" as TipoPrioridad);
 
+    // Un turno marcado como prioritario DEBE tener una razón de prioridad válida.
+    // Evita que es_prioritario=true con tipo_prioridad=NINGUNO salte la fila sin justificación.
+    if (tipoPrioridad === "NINGUNO") {
+      throw new BusinessLogicError(
+        "PRIORIDAD_INVALIDA",
+        "Debe seleccionar un tipo de prioridad válido (adulto mayor, materna o discapacidad) para marcar el turno como prioritario."
+      );
+    }
+
     // ADULTO_MAYOR: >= 60 años
     if (tipoPrioridad === "ADULTO_MAYOR") {
       const fechaNacimiento = new Date(datos.fecha_nacimiento);
@@ -153,8 +162,8 @@ export class ClasificadorTurno {
       configuracion.map((c) => [c.clave, c.valor])
     );
 
-    const horaApertura = configMap["horario_apertura"] || "07:00";
-    const horaCierre = configMap["horario_cierre"] || "17:00";
+    const horaApertura = configMap["horario_inicio"] || configMap["horario_apertura"] || "07:00";
+    const horaCierre = configMap["horario_fin"] || configMap["horario_cierre"] || "17:00";
 
     const ahora = new Date();
     const horaActual = `${String(ahora.getHours()).padStart(2, "0")}:${String(
@@ -262,6 +271,8 @@ export class ClasificadorTurno {
           numero_documento: datos.numero_documento,
         },
         creado_en: { gte: hoyInicio, lt: mananaInicio },
+        // Los turnos cancelados no consumen el cupo diario del paciente
+        estado: { not: "CANCELADO" },
       },
     });
 
@@ -385,7 +396,10 @@ export class GeneradorCodigoTurno {
     const manana = new Date(hoy);
     manana.setDate(manana.getDate() + 1);
 
-    const ultimoTurno = await prisma.turno.findFirst({
+    // Traer TODOS los códigos del prefijo del día y tomar el máximo numérico real.
+    // (Antes se usaba el turno más reciente por fecha, lo que producía colisiones
+    //  tras el reinicio 999->1 o si los registros se reordenaban.)
+    const turnosDelDia = await prisma.turno.findMany({
       where: {
         sede_id: sedeId,
         codigo_turno: {
@@ -396,20 +410,17 @@ export class GeneradorCodigoTurno {
           lt: manana,
         },
       },
-      orderBy: {
-        creado_en: "desc",
-      },
+      select: { codigo_turno: true },
     });
 
-    let numero = 1;
-    if (ultimoTurno) {
-      const numeroActual = parseInt(
-        ultimoTurno.codigo_turno.split("-")[1] || "0",
-        10
-      );
-      // Al llegar a 999 vuelve a 001 (los primeros ya fueron atendidos y borrados)
-      numero = numeroActual >= 999 ? 1 : numeroActual + 1;
+    let maxNumero = 0;
+    for (const t of turnosDelDia) {
+      const n = parseInt(t.codigo_turno.split("-")[1] || "0", 10);
+      if (!isNaN(n) && n > maxNumero) maxNumero = n;
     }
+
+    // Al llegar a 999 vuelve a 001 (los primeros ya fueron atendidos y borrados)
+    const numero = maxNumero >= 999 ? 1 : maxNumero + 1;
 
     const codigoTurno = `${prefijo}-${String(numero).padStart(3, "0")}`;
 
