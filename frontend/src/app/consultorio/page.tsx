@@ -4,6 +4,8 @@ import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { apiClient } from "@/lib/api";
 import { useWebSocket } from "@/hooks/useWebSocket";
+import { useToast } from "@/components/ui/Toast";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 const ESTADO_COLORES: Record<string, string> = {
   DERIVADO_CONSULTORIO: "bg-teal-100 text-teal-800 border-teal-300",
@@ -21,6 +23,8 @@ const ESTADO_LABELS: Record<string, string> = {
 
 export default function ConsultorioPage() {
   const router = useRouter();
+  const toast = useToast();
+  const confirm = useConfirm();
   const [sedeId, setSedeId] = useState("");
   const [pendientes, setPendientes] = useState<any>(null);
   const [turnoEnAtencion, setTurnoEnAtencion] = useState<any>(null);
@@ -40,7 +44,15 @@ export default function ConsultorioPage() {
     if (!sedeId) return;
     try {
       const response = await apiClient.getPendientesConsultorio(sedeId);
-      setPendientes(response?.data || response);
+      const data = response?.data || response;
+      setPendientes(data);
+      // Sincronizar turno en atención con la BD (fuente de verdad)
+      setTurnoEnAtencion((prev: any) => {
+        const next = data?.en_atencion || null;
+        if (!next) return null;
+        if (prev?.id === next.id) return prev; // mismo turno — no cambiar para no resetear cronómetro
+        return next;
+      });
     } catch (e) {
       console.error("Error cargando pendientes", e);
     } finally {
@@ -61,12 +73,13 @@ export default function ConsultorioPage() {
     return () => clearInterval(intervalo);
   }, [sedeId, cargarPendientes]);
 
-  // Cronómetro de atención
   useEffect(() => {
     if (!turnoEnAtencion) { setCronometro(0); return; }
+    // Inicializar desde el tiempo real de atención si viene de la API
+    setCronometro(turnoEnAtencion.tiempo_atencion_segundos || 0);
     const intervalo = setInterval(() => setCronometro((c) => c + 1), 1000);
     return () => clearInterval(intervalo);
-  }, [turnoEnAtencion]);
+  }, [turnoEnAtencion?.id]); // solo cuando cambia el turno, no en cada re-render
 
   function formatCronometro(s: number) {
     const h = Math.floor(s / 3600);
@@ -85,22 +98,9 @@ export default function ConsultorioPage() {
     try {
       await apiClient.llamarPacienteConsultorio(consultorioId);
       await cargarPendientes();
+      toast.success("Paciente llamado al consultorio");
     } catch (e: any) {
-      alert(e?.response?.data?.error?.message || "Error al llamar paciente");
-    } finally {
-      setAccionando(false);
-    }
-  }
-
-  async function marcarLlego(turno: any) {
-    setAccionando(true);
-    try {
-      await apiClient.cambiarEstadoTurno(turno.id, {
-        nuevo_estado: "LLEGO_CONSULTORIO",
-      });
-      await cargarPendientes();
-    } catch (e: any) {
-      alert(e?.response?.data?.error?.message || "Error");
+      toast.error(e?.message || "Error al llamar paciente");
     } finally {
       setAccionando(false);
     }
@@ -111,11 +111,23 @@ export default function ConsultorioPage() {
     setAccionando(true);
     try {
       await apiClient.iniciarConsultorioTurno(consultorioId, turno.id);
-      setTurnoEnAtencion(turno);
-      setCronometro(0);
+      // cargarPendientes restaurará turnoEnAtencion desde la API con el tiempo correcto
       await cargarPendientes();
+      toast.success(`Atención iniciada — ${turno.codigo_turno}`);
     } catch (e: any) {
-      alert(e?.response?.data?.error?.message || "Error al iniciar atención");
+      toast.error(e?.message || "Error al iniciar atención");
+    } finally {
+      setAccionando(false);
+    }
+  }
+
+  async function volverALlamar(turno: any) {
+    setAccionando(true);
+    try {
+      await apiClient.reLlamarTurno(turno.id);
+      toast.success(`Turno ${turno.codigo_turno} llamado nuevamente`);
+    } catch (e: any) {
+      toast.error(e?.message || "Error al volver a llamar");
     } finally {
       setAccionando(false);
     }
@@ -123,34 +135,52 @@ export default function ConsultorioPage() {
 
   async function completarAtencion() {
     if (!turnoEnAtencion || !consultorioId) return;
+    const ok = await confirm({
+      title: "Completar atención",
+      message: `¿Confirma que la atención del turno ${turnoEnAtencion.codigo_turno} ha finalizado?`,
+      confirmLabel: "Completar",
+      variant: "info",
+    });
+    if (!ok) return;
     setAccionando(true);
     try {
+      const codigo = turnoEnAtencion.codigo_turno;
       await apiClient.completarConsultorioTurno(consultorioId, turnoEnAtencion.id);
       setTurnoEnAtencion(null);
       setObservacion("");
       setMostrarObs(false);
       await cargarPendientes();
+      toast.success(`Atención completada — ${codigo}`);
     } catch (e: any) {
-      alert(e?.response?.data?.error?.message || "Error al completar atención");
+      toast.error(e?.message || "Error al completar atención");
     } finally {
       setAccionando(false);
     }
   }
 
-  async function devolverAdmisiones(turnoId: string) {
-    if (!window.confirm("¿Devolver este paciente a admisiones?")) return;
+  async function devolverAdmisiones(turnoId: string, codigoTurno: string) {
+    const ok = await confirm({
+      title: "Devolver a admisiones",
+      message: "¿Devolver este paciente a la cola de admisiones? Puede agregar una observación antes.",
+      confirmLabel: "Devolver",
+      cancelLabel: "Cancelar",
+      variant: "warning",
+    });
+    if (!ok) return;
     setAccionando(true);
     try {
       await apiClient.devolverTurno(turnoId, {
-        observacion: observacion || "Devuelto desde consultorio",
+        razon_devolucion: observacion || "Devuelto al área de admisiones para re-evaluación",
+        observacion: observacion || undefined,
       });
       if (turnoEnAtencion?.id === turnoId) {
         setTurnoEnAtencion(null);
         setObservacion("");
       }
       await cargarPendientes();
+      toast.info(`Turno ${codigoTurno} devuelto a admisiones`);
     } catch (e: any) {
-      alert(e?.response?.data?.error?.message || "Error al devolver turno");
+      toast.error(e?.message || "Error al devolver turno");
     } finally {
       setAccionando(false);
     }
@@ -158,7 +188,7 @@ export default function ConsultorioPage() {
 
   if (cargando) {
     return (
-      <div className="min-h-screen bg-gray-100 flex items-center justify-center">
+      <div className="min-h-screen bg-transparent flex items-center justify-center">
         <div className="text-center">
           <div className="animate-spin rounded-full h-14 w-14 border-4 border-green-600 border-t-transparent mx-auto mb-4" />
           <p className="text-gray-700 font-semibold text-lg">
@@ -171,22 +201,71 @@ export default function ConsultorioPage() {
 
   if (!pendientes) {
     return (
-      <div className="min-h-screen bg-gray-100 flex items-center justify-center">
-        <div className="bg-white rounded-2xl shadow p-10 text-center max-w-md">
-          <p className="text-4xl mb-4">⚠️</p>
-          <p className="text-xl font-semibold text-gray-700 mb-2">
-            Sin consultorio asignado
-          </p>
-          <p className="text-gray-500 text-sm mb-6">
-            Su usuario no tiene un consultorio asignado. Contacte al
-            administrador.
-          </p>
-          <button
-            onClick={() => { localStorage.clear(); router.push("/login"); }}
-            className="bg-blue-600 text-white px-6 py-2 rounded-lg font-semibold hover:bg-blue-700"
-          >
-            Volver al inicio
-          </button>
+      <div className="min-h-screen bg-transparent">
+        <div className="bg-white shadow-sm px-6 py-4">
+          <div className="max-w-5xl mx-auto flex justify-between items-center">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-gray-300 rounded-lg flex items-center justify-center text-white font-bold text-lg">C</div>
+              <div>
+                <h1 className="text-xl font-bold text-gray-900">Panel de Consultorio</h1>
+                <p className="text-xs text-gray-500">Sin consultorio activo</p>
+              </div>
+            </div>
+            <button
+              onClick={async () => {
+                const ok = await confirm({
+                  title: "Cerrar sesión",
+                  message: "¿Desea cerrar la sesión?",
+                  confirmLabel: "Cerrar sesión",
+                  variant: "danger",
+                });
+                if (ok) { localStorage.clear(); router.push("/login"); }
+              }}
+              className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm font-semibold transition"
+            >
+              Cerrar sesión
+            </button>
+          </div>
+        </div>
+        <div className="max-w-5xl mx-auto p-6">
+          <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-8 text-center mb-6">
+            <div className="w-16 h-16 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-4">
+              <svg className="w-8 h-8 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+            </div>
+            <h2 className="text-xl font-bold text-amber-900 mb-2">Consultorio no asignado</h2>
+            <p className="text-amber-700 text-sm max-w-sm mx-auto leading-relaxed">
+              Su usuario no tiene un consultorio activo asignado para este momento. El coordinador deberá asignarle un consultorio para que pueda atender pacientes.
+            </p>
+            <p className="text-amber-600 text-xs mt-3">Puede cerrar sesión o esperar a que le asignen un consultorio — esta pantalla se actualizará automáticamente.</p>
+          </div>
+
+          <div className="bg-white rounded-xl shadow p-6">
+            <h3 className="font-bold text-gray-700 mb-3 flex items-center gap-2">
+              <span>📋</span> Información
+            </h3>
+            <ul className="text-sm text-gray-600 space-y-2">
+              <li className="flex items-start gap-2">
+                <span className="text-green-600 mt-0.5">✓</span>
+                <span>Su sesión está activa. No necesita volver a iniciar sesión.</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="text-green-600 mt-0.5">✓</span>
+                <span>Cuando el coordinador le asigne un consultorio, la lista de pacientes aparecerá aquí automáticamente.</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="text-amber-600 mt-0.5">!</span>
+                <span>Si cree que esto es un error, contacte al coordinador de sede.</span>
+              </li>
+            </ul>
+            <button
+              onClick={cargarPendientes}
+              className="mt-4 flex items-center gap-2 text-blue-600 text-sm font-semibold hover:text-blue-800 transition"
+            >
+              🔄 Verificar ahora
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -201,7 +280,7 @@ export default function ConsultorioPage() {
   );
 
   return (
-    <div className="min-h-screen bg-gray-100">
+    <div className="min-h-screen bg-transparent">
       {/* ── Header ── */}
       <div className="bg-white shadow-sm px-6 py-4">
         <div className="max-w-5xl mx-auto flex justify-between items-center">
@@ -214,8 +293,8 @@ export default function ConsultorioPage() {
                 {pendientes.consultorio?.nombre || "Consultorio"}
               </h1>
               <p className="text-xs text-gray-500">
-                {pendientes.consultorio?.especialidad || ""}{" "}
-                {pendientes.consultorio?.especialidad && "·"}{" "}
+                {pendientes.consultorio?.especialidad || ""}
+                {pendientes.consultorio?.especialidad && " · "}
                 {new Date().toLocaleTimeString("es-CO", {
                   hour: "2-digit",
                   minute: "2-digit",
@@ -231,7 +310,15 @@ export default function ConsultorioPage() {
               <p className="text-xs text-gray-400">en cola</p>
             </div>
             <button
-              onClick={() => { localStorage.clear(); router.push("/login"); }}
+              onClick={async () => {
+                const ok = await confirm({
+                  title: "Cerrar sesión",
+                  message: "¿Desea cerrar la sesión del consultorio?",
+                  confirmLabel: "Cerrar sesión",
+                  variant: "danger",
+                });
+                if (ok) { localStorage.clear(); router.push("/login"); }
+              }}
               className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm font-semibold transition"
             >
               Cerrar sesión
@@ -277,19 +364,31 @@ export default function ConsultorioPage() {
               </div>
             </div>
 
-            <div className="bg-white rounded-xl p-4 mb-5 border border-green-200">
-              <p className="font-semibold text-gray-900 text-lg">
-                {turnoEnAtencion.paciente_nombre}
-              </p>
-              <p className="text-sm text-gray-500 mt-1">
-                {turnoEnAtencion.tipo_servicio}
-              </p>
-              <p className="text-xs text-gray-400 mt-1">
+            <div className="bg-white rounded-xl p-4 mb-5 border border-green-200 space-y-1">
+              <p className="font-bold text-gray-900 text-lg">{turnoEnAtencion.paciente_nombre}</p>
+              {turnoEnAtencion.paciente_documento && (
+                <p className="text-sm text-gray-600">{turnoEnAtencion.paciente_documento}</p>
+              )}
+              {turnoEnAtencion.paciente_fecha_nacimiento && (
+                <p className="text-sm text-gray-500">
+                  Fecha nac:{" "}
+                  {new Date(turnoEnAtencion.paciente_fecha_nacimiento).toLocaleDateString("es-CO", { day: "2-digit", month: "2-digit", year: "numeric" })}
+                </p>
+              )}
+              <p className="text-sm text-gray-500">{turnoEnAtencion.tipo_servicio}</p>
+              {turnoEnAtencion.numero_cita && (
+                <p className="text-xs text-gray-400">N° cita: {turnoEnAtencion.numero_cita}</p>
+              )}
+              {turnoEnAtencion.observaciones && (
+                <p className="text-xs text-blue-700 bg-blue-50 rounded px-2 py-1 mt-1">
+                  {turnoEnAtencion.observaciones}
+                </p>
+              )}
+              <p className="text-xs text-gray-400">
                 Esperó {turnoEnAtencion.tiempo_espera_minutos}m antes de ser atendido
               </p>
             </div>
 
-            {/* Observaciones */}
             {mostrarObs && (
               <div className="mb-4">
                 <label className="block text-sm font-semibold text-gray-700 mb-1">
@@ -299,7 +398,7 @@ export default function ConsultorioPage() {
                   value={observacion}
                   onChange={(e) => setObservacion(e.target.value)}
                   rows={2}
-                  placeholder="Notas del médico (no visibles al paciente)..."
+                  placeholder="Notas internas (no visibles al paciente)..."
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-transparent"
                 />
               </div>
@@ -311,10 +410,15 @@ export default function ConsultorioPage() {
                 disabled={accionando}
                 className="flex-1 bg-green-600 hover:bg-green-700 text-white font-bold py-3 rounded-xl transition disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                ✓ Completar atención
+                ✓ Finalizar atención
               </button>
               <button
-                onClick={() => devolverAdmisiones(turnoEnAtencion.id)}
+                onClick={() =>
+                  devolverAdmisiones(
+                    turnoEnAtencion.id,
+                    turnoEnAtencion.codigo_turno
+                  )
+                }
                 disabled={accionando}
                 className="px-5 py-3 border-2 border-orange-400 text-orange-600 font-bold rounded-xl hover:bg-orange-50 transition disabled:opacity-50"
               >
@@ -324,12 +428,11 @@ export default function ConsultorioPage() {
                 onClick={() => setMostrarObs((v) => !v)}
                 className="px-5 py-3 border border-gray-300 text-gray-600 font-semibold rounded-xl hover:bg-gray-50 transition text-sm"
               >
-                📝 {mostrarObs ? "Ocultar" : "Observaciones"}
+                📝 {mostrarObs ? "Ocultar obs." : "Observaciones"}
               </button>
             </div>
           </div>
         ) : (
-          /* Sin turno en atención */
           <div className="bg-white rounded-2xl shadow p-8 text-center border-2 border-dashed border-gray-200">
             <p className="text-4xl mb-3">🩺</p>
             <p className="text-xl font-semibold text-gray-500">
@@ -341,11 +444,20 @@ export default function ConsultorioPage() {
           </div>
         )}
 
-        {/* ── Botón llamar siguiente ── */}
+        {/* ── Llamar siguiente ── */}
+        {/* Bloqueado si hay consulta activa O ya hay un paciente llamado esperando */}
+        {(turnoEnAtencion || llamados.length > 0) && (
+          <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 text-sm text-amber-800 font-medium flex items-center gap-2">
+            <span>⚠️</span>
+            {turnoEnAtencion
+              ? "Finalice la consulta actual antes de llamar al siguiente paciente."
+              : `Hay un paciente llamado esperando confirmación. Confirme su llegada o márquelo como no presentado.`}
+          </div>
+        )}
         <div className="flex gap-3">
           <button
             onClick={llamarSiguiente}
-            disabled={accionando || derivados.length === 0}
+            disabled={accionando || derivados.length === 0 || !!turnoEnAtencion || llamados.length > 0}
             className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 rounded-xl text-lg transition disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
           >
             📢 Llamar siguiente paciente
@@ -364,7 +476,7 @@ export default function ConsultorioPage() {
           </button>
         </div>
 
-        {/* ── Pacientes llamados (esperando confirmación de llegada) ── */}
+        {/* ── Llamados (en camino) ── */}
         {llamados.length > 0 && (
           <div>
             <h2 className="text-base font-bold text-gray-700 mb-3 flex items-center gap-2">
@@ -376,9 +488,11 @@ export default function ConsultorioPage() {
                 <PacienteCard
                   key={turno.id}
                   turno={turno}
-                  onMarcarLlego={() => marcarLlego(turno)}
-                  onIniciar={() => iniciarAtencion(turno)}
-                  onDevolver={() => devolverAdmisiones(turno.id)}
+                  onLlego={() => iniciarAtencion(turno)}
+                  onVolverLlamar={() => volverALlamar(turno)}
+                  onDevolver={() =>
+                    devolverAdmisiones(turno.id, turno.codigo_turno)
+                  }
                   accionando={accionando}
                 />
               ))}
@@ -386,7 +500,7 @@ export default function ConsultorioPage() {
           </div>
         )}
 
-        {/* ── Lista de pendientes ── */}
+        {/* ── Pendientes en cola ── */}
         <div>
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-base font-bold text-gray-700 flex items-center gap-2">
@@ -406,9 +520,11 @@ export default function ConsultorioPage() {
                 <PacienteCard
                   key={turno.id}
                   turno={turno}
-                  onMarcarLlego={() => marcarLlego(turno)}
-                  onIniciar={() => iniciarAtencion(turno)}
-                  onDevolver={() => devolverAdmisiones(turno.id)}
+                  onLlego={() => iniciarAtencion(turno)}
+                  onVolverLlamar={() => volverALlamar(turno)}
+                  onDevolver={() =>
+                    devolverAdmisiones(turno.id, turno.codigo_turno)
+                  }
                   accionando={accionando}
                 />
               ))}
@@ -420,91 +536,95 @@ export default function ConsultorioPage() {
   );
 }
 
-// ─── Componente: Tarjeta de paciente ──────────────────────────────────────────
+// ─── PacienteCard ─────────────────────────────────────────────────────────────
 function PacienteCard({
   turno,
-  onMarcarLlego,
-  onIniciar,
+  onLlego,
+  onVolverLlamar,
   onDevolver,
   accionando,
 }: {
   turno: any;
-  onMarcarLlego: () => void;
-  onIniciar: () => void;
+  onLlego: () => void;
+  onVolverLlamar: () => void;
   onDevolver: () => void;
   accionando: boolean;
 }) {
-  const ESTADO_COLORES: Record<string, string> = {
-    DERIVADO_CONSULTORIO: "bg-teal-100 text-teal-800 border-teal-300",
-    LLAMADO_CONSULTORIO: "bg-blue-100 text-blue-800 border-blue-300",
-    LLEGO_CONSULTORIO: "bg-indigo-100 text-indigo-800 border-indigo-300",
-  };
-  const ESTADO_LABELS: Record<string, string> = {
-    DERIVADO_CONSULTORIO: "Pendiente",
-    LLAMADO_CONSULTORIO: "Llamado",
-    LLEGO_CONSULTORIO: "Llegó",
-  };
+  const fechaNac = turno.paciente_fecha_nacimiento
+    ? new Date(turno.paciente_fecha_nacimiento).toLocaleDateString("es-CO", { day: "2-digit", month: "2-digit", year: "numeric" })
+    : null;
 
   return (
     <div
-      className={`bg-white rounded-xl border-l-4 p-4 flex items-center gap-4 shadow-sm ${
+      className={`bg-white rounded-xl border-l-4 p-4 shadow-sm ${
         turno.es_prioritario ? "border-yellow-500" : "border-gray-200"
       }`}
     >
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 mb-1">
-          <span className="font-bold font-mono text-blue-700 text-lg">
-            {turno.codigo_turno}
-          </span>
-          {turno.es_prioritario && (
-            <span className="text-xs bg-yellow-100 text-yellow-800 px-2 py-0.5 rounded-full border border-yellow-300 font-semibold">
-              ⭐
+      <div className="flex items-start gap-4">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="font-bold font-mono text-blue-700 text-lg">{turno.codigo_turno}</span>
+            {turno.es_prioritario && (
+              <span className="text-xs bg-yellow-100 text-yellow-800 px-2 py-0.5 rounded-full border border-yellow-300 font-semibold">⭐</span>
+            )}
+            <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${ESTADO_COLORES[turno.estado] || "bg-gray-100 text-gray-500"}`}>
+              {ESTADO_LABELS[turno.estado] || turno.estado}
             </span>
+          </div>
+          <p className="font-semibold text-gray-900">{turno.paciente_nombre}</p>
+          {turno.paciente_documento && (
+            <p className="text-xs text-gray-500">{turno.paciente_documento}</p>
           )}
-          <span
-            className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${
-              ESTADO_COLORES[turno.estado] || "bg-gray-100 text-gray-500"
-            }`}
-          >
-            {ESTADO_LABELS[turno.estado] || turno.estado}
-          </span>
+          {fechaNac && <p className="text-xs text-gray-400">Fecha nac: {fechaNac}</p>}
+          <p className="text-xs text-gray-400 mt-0.5">
+            {turno.tipo_servicio}
+            {turno.numero_cita && ` · Cita: ${turno.numero_cita}`}
+            {` · ${turno.tiempo_espera_minutos}m esperando`}
+          </p>
+          {turno.observaciones && (
+            <p className="text-xs text-blue-600 bg-blue-50 rounded px-2 py-0.5 mt-1">
+              {turno.observaciones}
+            </p>
+          )}
         </div>
-        <p className="font-semibold text-gray-900 truncate">
-          {turno.paciente_nombre}
-        </p>
-        <p className="text-xs text-gray-400 mt-0.5">
-          {turno.tipo_servicio} · {turno.tiempo_espera_minutos}m esperando
-        </p>
-      </div>
 
-      <div className="flex gap-2 shrink-0">
-        {turno.estado === "LLAMADO_CONSULTORIO" && (
+        <div className="flex flex-col gap-2 shrink-0">
+          {turno.estado === "LLAMADO_CONSULTORIO" && (
+            <>
+              <button
+                onClick={onLlego}
+                disabled={accionando}
+                className="px-3 py-2 bg-green-600 text-white rounded-lg font-semibold text-sm hover:bg-green-700 disabled:opacity-50 transition"
+              >
+                ✅ Llegó — Iniciar
+              </button>
+              <button
+                onClick={onVolverLlamar}
+                disabled={accionando}
+                className="px-3 py-2 bg-blue-600 text-white rounded-lg font-semibold text-sm hover:bg-blue-700 disabled:opacity-50 transition"
+              >
+                🔊 Volver a llamar
+              </button>
+            </>
+          )}
+          {turno.estado === "LLEGO_CONSULTORIO" && (
+            <button
+              onClick={onLlego}
+              disabled={accionando}
+              className="px-3 py-2 bg-green-600 text-white rounded-lg font-semibold text-sm hover:bg-green-700 disabled:opacity-50 transition"
+            >
+              ▶ Iniciar atención
+            </button>
+          )}
           <button
-            onClick={onMarcarLlego}
+            onClick={onDevolver}
             disabled={accionando}
-            className="px-3 py-2 bg-indigo-600 text-white rounded-lg font-semibold text-sm hover:bg-indigo-700 disabled:opacity-50 transition"
+            className="px-3 py-2 border border-orange-300 text-orange-600 rounded-lg font-semibold text-sm hover:bg-orange-50 disabled:opacity-50 transition"
+            title="Devolver a admisiones"
           >
-            ✅ Llegó
+            ↩ Devolver
           </button>
-        )}
-        {(turno.estado === "LLEGO_CONSULTORIO" ||
-          turno.estado === "DERIVADO_CONSULTORIO") && (
-          <button
-            onClick={onIniciar}
-            disabled={accionando}
-            className="px-3 py-2 bg-green-600 text-white rounded-lg font-semibold text-sm hover:bg-green-700 disabled:opacity-50 transition"
-          >
-            ▶ Iniciar
-          </button>
-        )}
-        <button
-          onClick={onDevolver}
-          disabled={accionando}
-          className="px-3 py-2 border border-orange-300 text-orange-600 rounded-lg font-semibold text-sm hover:bg-orange-50 disabled:opacity-50 transition"
-          title="Devolver a admisiones"
-        >
-          ↩
-        </button>
+        </div>
       </div>
     </div>
   );

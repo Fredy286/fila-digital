@@ -174,6 +174,18 @@ export async function setupWebSocket(
       });
     });
 
+    /**
+     * cliente emite: "join:sede"
+     * Permite que la pantalla TV pública (sin auth) reciba los eventos
+     * turno:estado_cambio / turno:nuevo que se emiten a la sala sede:{id}.
+     */
+    socket.on("join:sede", (sedeId: string) => {
+      if (sedeId) {
+        socket.join(`sede:${sedeId}`);
+        logger.info(`📡 Cliente ${socket.id} unido a sede ${sedeId}`);
+      }
+    });
+
     // ========================================================================
     // EVENTOS DE LATENCIA Y SINCRONIZACIÓN
     // ========================================================================

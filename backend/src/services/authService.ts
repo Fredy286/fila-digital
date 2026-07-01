@@ -1,7 +1,7 @@
 // backend/src/services/authService.ts
 // Servicio de autenticación y gestión de JWT
 
-import * as bcrypt from "bcrypt";
+import bcrypt from "bcryptjs";
 import { FastifyInstance } from "fastify";
 import { prisma } from "../lib/prisma";
 import { JWTPayload, LoginResponse, UnauthorizedError, UsuarioDTO } from "../types";
@@ -171,7 +171,7 @@ export class AuthService {
     const usuarioDTO: UsuarioDTO = {
       id: usuario.id,
       nombre: usuario.nombre,
-      apellido: usuario.apellido,
+      apellido: usuario.apellido ?? undefined,
       email: usuario.email,
       estado: usuario.estado,
       sedeRoles: usuario.sedeRoles.map((sr: any) => ({
@@ -181,11 +181,11 @@ export class AuthService {
         },
         rol: {
           nombre: sr.rol.nombre,
-          permisos: sr.rol.permisos,
+          permisos: sr.rol.permisos as any,
         },
       })),
       creado_en: usuario.creado_en,
-      ultimo_login: usuario.ultimoLogin,
+      ultimo_login: usuario.ultimoLogin ?? undefined,
     };
 
     return {
@@ -307,7 +307,7 @@ export class AuthService {
     return {
       id: usuario.id,
       nombre: usuario.nombre,
-      apellido: usuario.apellido,
+      apellido: usuario.apellido ?? undefined,
       email: usuario.email,
       estado: usuario.estado,
       sedeRoles: usuario.sedeRoles.map((sr) => ({
@@ -317,11 +317,11 @@ export class AuthService {
         },
         rol: {
           nombre: sr.rol.nombre,
-          permisos: sr.rol.permisos,
+          permisos: sr.rol.permisos as any,
         },
       })),
       creado_en: usuario.creado_en,
-      ultimo_login: usuario.ultimoLogin,
+      ultimo_login: usuario.ultimoLogin ?? undefined,
     };
   }
 

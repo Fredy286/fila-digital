@@ -22,7 +22,7 @@ describe("ClasificadorTurno", () => {
         consentimiento: true,
       };
 
-      expect(ClasificadorTurno.esSinCita(datos)).toBe(true);
+      expect(ClasificadorTurno.esSinCita(datos as any)).toBe(true);
     });
 
     it("debe permitir acceso directo si tiene cita", async () => {
@@ -38,7 +38,7 @@ describe("ClasificadorTurno", () => {
         consentimiento: true,
       };
 
-      expect(ClasificadorTurno.esSinCita(datos)).toBe(false);
+      expect(ClasificadorTurno.esSinCita(datos as any)).toBe(false);
     });
   });
 
@@ -56,12 +56,21 @@ describe("ClasificadorTurno", () => {
     });
   });
 
-  describe("RN-03: Cita + directo → consultorio", () => {
-    it("debe detectar servicios directos", () => {
-      expect(ClasificadorTurno.esServicioDirecto("Laboratorio clínico")).toBe(
-        true
-      );
-      expect(ClasificadorTurno.esServicioDirecto("Medicina general")).toBe(false);
+  describe("RN-03: Cita programada → consultorio directo", () => {
+    it("un paciente con cita no pasa por la cola de admisiones", () => {
+      const conCita = {
+        tipo_documento: "CC" as const,
+        numero_documento: "123456789",
+        nombre_completo: "Test User",
+        fecha_nacimiento: "1990-01-01",
+        tipo_servicio: "Medicina general",
+        tiene_cita: true,
+        numero_cita: "CITA-001",
+        es_prioritario: false,
+        consentimiento: true,
+      };
+      // tiene_cita=true => no es "sin cita" => no entra a la cola de admisiones
+      expect(ClasificadorTurno.esSinCita(conCita as any)).toBe(false);
     });
   });
 
@@ -79,7 +88,7 @@ describe("ClasificadorTurno", () => {
         consentimiento: true,
       };
 
-      const { es_prioritario } = ClasificadorTurno.determinarPrioridad(datos);
+      const { es_prioritario } = ClasificadorTurno.determinarPrioridad(datos as any);
       expect(es_prioritario).toBe(true);
     });
 
@@ -97,7 +106,7 @@ describe("ClasificadorTurno", () => {
       };
 
       expect(() => {
-        ClasificadorTurno.determinarPrioridad(datos);
+        ClasificadorTurno.determinarPrioridad(datos as any);
       }).toThrow();
     });
   });

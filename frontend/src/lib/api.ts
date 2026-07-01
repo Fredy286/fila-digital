@@ -118,8 +118,10 @@ export const apiClient = {
   // ── Admin — Configuración ──
   getConfiguracion: (sedeId: string) =>
     request(`/api/config/${sedeId}`),
-  actualizarConfiguracion: (sedeId: string, clave: string, valor: string) =>
-    request(`/api/config/${sedeId}/${clave}`, { method: "PATCH", body: JSON.stringify({ valor }) }),
+  actualizarConfiguracion: (sedeId: string, clave: string, valor: any, tipo?: string) =>
+    request(`/api/config/${sedeId}/${clave}`, { method: "PATCH", body: JSON.stringify(tipo ? { valor, tipo } : { valor }) }),
+  getEstadoAtencion: (sedeId: string) =>
+    request(`/api/config/${sedeId}/estado-atencion`),
 
   // ── Admin — Historial / Analíticas ──
   borrarHistorial: (sedeId: string) =>

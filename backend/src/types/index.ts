@@ -22,15 +22,19 @@ export interface TurnoDTO {
     nombre_completo: string;
     tipo_documento: TipoDocumento;
     numero_documento: string;
+    fecha_nacimiento?: Date;
   };
   tipo_cola: TipoColaTurno;
   tipo_servicio: string;
+  tiene_cita?: boolean;
+  numero_cita?: string | null;
   estado: EstadoTurno;
   es_prioritario: boolean;
   tipo_prioridad: TipoPrioridad;
   tiempo_estimado: number | null;
   modulo_id: string | null;
   consultorio_id: string | null;
+  consultorio?: { id: string; nombre: string } | null;
   observaciones: string | null;
   creado_en: Date;
   actualizado_en: Date;
@@ -208,11 +212,11 @@ export interface EventoTurnoDTO {
 
 export interface AuditLogDTO {
   id: string;
-  usuario_id?: string;
+  usuario_id?: string | null;
   accion: string;
   entidad: string;
   entidad_id: string;
-  ip_origen?: string;
+  ip_origen?: string | null;
   timestamp: Date;
 }
 
@@ -427,21 +431,9 @@ export const ESTADOS_TURNO_VISIBLES_PACIENTE: EstadoTurno[] = [
   "NO_SHOW",
 ];
 
-export const TRANSICIONES_ESTADO_VALIDAS: Record<EstadoTurno, EstadoTurno[]> = {
-  EN_ESPERA: ["LLAMADO", "CANCELADO"],
-  LLAMADO: ["LLEGO_MODULO", "NO_SHOW"],
-  LLEGO_MODULO: ["EN_ADMISIONES", "CANCELADO"],
-  EN_ADMISIONES: ["REGISTRADO", "CANCELADO"],
-  REGISTRADO: ["DERIVADO_CONSULTORIO", "CANCELADO"],
-  DERIVADO_CONSULTORIO: ["LLAMADO_CONSULTORIO"],
-  LLAMADO_CONSULTORIO: ["LLEGO_CONSULTORIO", "NO_SHOW"],
-  LLEGO_CONSULTORIO: ["EN_CONSULTA", "CANCELADO"],
-  EN_CONSULTA: ["COMPLETADO", "DEVUELTO_ADMISIONES"],
-  COMPLETADO: [],
-  DEVUELTO_ADMISIONES: ["LLAMADO"],
-  CANCELADO: [],
-  NO_SHOW: [],
-};
+// NOTA: La máquina de estados (transiciones válidas) tiene una ÚNICA fuente de
+// verdad en backend/src/schemas/validation.ts -> validarTransicionEstado().
+// Aquí se eliminó una tabla duplicada que estaba desincronizada y no se usaba.
 
 // ============================================================================
 // TIPOS ÚTILES PARA DESARROLLO

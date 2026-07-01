@@ -1,4 +1,4 @@
-// backend/src/routes/admisiones.ts
+﻿// backend/src/routes/admisiones.ts
 // Rutas para dashboard de admisiones
 
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
@@ -15,9 +15,9 @@ export async function admisionesRouter(fastify: FastifyInstance) {
   fastify.get<{ Params: { sedeId: string }; Querystring: { modulo_id?: string } }>(
     "/:sedeId/cola",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
-        const context = (request as any).context;
+        const context = (request as any).requestCtx;
 
         // Verificar acceso a la sede
         if (context?.sedeId && context.sedeId !== request.params.sedeId) {
@@ -50,7 +50,7 @@ export async function admisionesRouter(fastify: FastifyInstance) {
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/modulos",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const modulos = await prisma.moduloAdmision.findMany({
           where: { sede_id: request.params.sedeId },
@@ -108,10 +108,10 @@ export async function admisionesRouter(fastify: FastifyInstance) {
   fastify.patch<{ Params: { sedeId: string; moduloId: string }; Body: any }>(
     "/:sedeId/modulos/:moduloId/estado",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const usuarioId = request.user.sub;
-        const { nuevo_estado } = request.body;
+        const { nuevo_estado } = request.body as any;
 
         if (!["ACTIVO", "PAUSADO", "CERRADO"].includes(nuevo_estado)) {
           throw new Error("Estado inválido");
@@ -143,7 +143,7 @@ export async function admisionesRouter(fastify: FastifyInstance) {
 
         // Emitir evento
         const io = (fastify as any).io;
-        io.to(`modulo:${modulo.numero}`).emit("modulo:estado", {
+        io.to(`sede:${request.params.sedeId}`).emit("modulo:estado", {
           tipo: "modulo:estado",
           sedeId: request.params.sedeId,
           data: { modulo_id: modulo.id, estado: nuevo_estado },
@@ -169,7 +169,7 @@ export async function admisionesRouter(fastify: FastifyInstance) {
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/kpi",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const hoy = new Date();
         hoy.setHours(0, 0, 0, 0);
@@ -187,6 +187,8 @@ export async function admisionesRouter(fastify: FastifyInstance) {
           },
           select: {
             estado: true,
+            creado_en: true,
+            actualizado_en: true,
             tiempo_inicio_atencion: true,
             tiempo_fin_atencion: true,
             es_prioritario: true,
@@ -215,17 +217,19 @@ export async function admisionesRouter(fastify: FastifyInstance) {
         }
 
         // Tiempo promedio por etapa
+        // Un turno REGISTRADO/DERIVADO no tiene tiempo_fin_atencion (ese campo solo
+        // se llena al COMPLETAR la consulta). Para el tiempo de admisión usamos
+        // actualizado_en (momento en que se registró/derivó) como fin de la etapa.
         const admisionesCompletos = turnos.filter(
           (t) =>
-            t.estado === "REGISTRADO" &&
-            t.tiempo_inicio_atencion &&
-            t.tiempo_fin_atencion
+            (t.estado === "REGISTRADO" || t.estado === "DERIVADO_CONSULTORIO") &&
+            t.tiempo_inicio_atencion
         );
         let tiempoPromedioAdmisiones = 0;
         if (admisionesCompletos.length > 0) {
           const tiempoTotal = admisionesCompletos.reduce((sum, t) => {
             const inicio = t.tiempo_inicio_atencion!.getTime();
-            const fin = t.tiempo_fin_atencion!.getTime();
+            const fin = (t.tiempo_fin_atencion ?? t.actualizado_en).getTime();
             return sum + (fin - inicio) / 60000;
           }, 0);
           tiempoPromedioAdmisiones = Math.ceil(
@@ -233,11 +237,12 @@ export async function admisionesRouter(fastify: FastifyInstance) {
           );
         }
 
-        // Pacientes en espera larga (>20 min)
+        // Pacientes en espera larga (>20 min) — usar creado_en, no tiempo_inicio_atencion
         const enEsperaLarga = turnos.filter(
-          (t) =>
+          (t: any) =>
             t.estado === "EN_ESPERA" &&
-            (Date.now() - t.tiempo_inicio_atencion?.getTime()! > 20 * 60 * 1000)
+            t.creado_en &&
+            (Date.now() - new Date(t.creado_en).getTime() > 20 * 60 * 1000)
         ).length;
 
         const kpi: KPIDia = {
@@ -264,13 +269,170 @@ export async function admisionesRouter(fastify: FastifyInstance) {
   );
 
   /**
+   * GET /api/admisiones/:sedeId/cola-citas
+   * Pacientes con cita programada esperando registro por admisiones
+   */
+  fastify.get<{ Params: { sedeId: string } }>(
+    "/:sedeId/cola-citas",
+    { onRequest: [fastify.authenticate] },
+    async (request, reply) => {
+      try {
+        const hoy = new Date();
+        hoy.setHours(0, 0, 0, 0);
+        const manana = new Date(hoy);
+        manana.setDate(manana.getDate() + 1);
+
+        const turnos = await prisma.turno.findMany({
+          where: {
+            sede_id: request.params.sedeId,
+            tipo_cola: "CONSULTORIO_DIRECTO",
+            tiene_cita: true,
+            estado: {
+              in: ["EN_ESPERA", "DERIVADO_CONSULTORIO"],
+            },
+            creado_en: {
+              gte: hoy,
+              lt: manana,
+            },
+          },
+          include: {
+            paciente: true,
+            consultorio: {
+              select: { nombre: true, especialidad: true },
+            },
+          },
+          orderBy: [{ es_prioritario: "desc" }, { creado_en: "asc" }],
+        });
+
+        return reply.code(200).send({
+          success: true,
+          data: turnos.map((t) => ({
+            id: t.id,
+            codigo_turno: t.codigo_turno,
+            paciente: {
+              nombre_completo: t.paciente.nombre_completo,
+              tipo_documento: t.paciente.tipo_documento,
+              numero_documento: t.paciente.numero_documento,
+              fecha_nacimiento: t.paciente.fecha_nacimiento,
+            },
+            tipo_servicio: t.tipo_servicio,
+            tiene_cita: t.tiene_cita,
+            numero_cita: t.numero_cita,
+            es_prioritario: t.es_prioritario,
+            tipo_prioridad: t.tipo_prioridad,
+            estado: t.estado,
+            consultorio: t.consultorio,
+            observaciones: t.observaciones,
+            tiempo_espera_minutos: Math.floor(
+              (Date.now() - t.creado_en.getTime()) / 60000
+            ),
+            creado_en: t.creado_en,
+          })),
+          timestamp: new Date(),
+        });
+      } catch (error) {
+        throw error;
+      }
+    }
+  );
+
+  /**
+   * POST /api/admisiones/turnos/:turnoId/confirmar-cita
+   * Confirmar cita y asignar a consultorio específico
+   */
+  fastify.post<{ Params: { turnoId: string }; Body: { consultorio_id: string } }>(
+    "/turnos/:turnoId/confirmar-cita",
+    { onRequest: [fastify.authenticate] },
+    async (request, reply) => {
+      try {
+        const usuarioId = request.user.sub;
+        const { consultorio_id } = request.body as any;
+
+        if (!consultorio_id) {
+          return reply.code(400).send({
+            success: false,
+            error: { message: "Se requiere consultorio_id" },
+          });
+        }
+
+        // Validar que el consultorio tiene médico asignado
+        const consultorioTarget = await prisma.consultorio.findUnique({ where: { id: consultorio_id } });
+        if (!consultorioTarget?.usuario_id) {
+          return reply.code(400).send({
+            success: false,
+            error: { message: "El consultorio seleccionado no tiene médico asignado. Asigne un médico antes de confirmar la cita." },
+            timestamp: new Date(),
+          });
+        }
+
+        const turno = await prisma.turno.findUnique({
+          where: { id: request.params.turnoId },
+          include: { paciente: true },
+        });
+
+        if (!turno) {
+          return reply.code(404).send({
+            success: false,
+            error: { message: "Turno no encontrado" },
+          });
+        }
+
+        if (turno.estado !== "EN_ESPERA") {
+          return reply.code(400).send({
+            success: false,
+            error: { message: `No se puede confirmar un turno en estado ${turno.estado}` },
+          });
+        }
+
+        const turnoActualizado = await TurnoService.derivar(
+          turno.id,
+          { consultorio_id, observacion: "Cita confirmada por admisiones" },
+          usuarioId
+        );
+
+        await AuditLogService.log({
+          usuario_id: usuarioId,
+          sede_id: turno.sede_id,
+          accion: "CITA_CONFIRMADA",
+          entidad: "turno",
+          entidad_id: turno.id,
+          ip_origen: request.ip,
+          user_agent: request.headers["user-agent"],
+          metodo_http: "POST",
+          endpoint_api: "/api/admisiones/turnos/:turnoId/confirmar-cita",
+          status_respuesta: 200,
+          datos_despues: { consultorio_id },
+        });
+
+        const io = (fastify as any).io;
+        io.to(`sede:${turno.sede_id}`).emit("turno:estado_cambio", {
+          tipo: "turno:estado_cambio",
+          sedeId: turno.sede_id,
+          data: turnoActualizado,
+          timestamp: new Date(),
+          source: "backend",
+        });
+
+        return reply.code(200).send({
+          success: true,
+          data: turnoActualizado,
+          message: "Cita confirmada y paciente derivado al consultorio",
+          timestamp: new Date(),
+        });
+      } catch (error) {
+        throw error;
+      }
+    }
+  );
+
+  /**
    * GET /api/admisiones/:sedeId/historial-reciente
    * Últimas acciones realizadas
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/historial-reciente",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const hace1hora = new Date(Date.now() - 60 * 60 * 1000);
 
@@ -319,3 +481,4 @@ export async function admisionesRouter(fastify: FastifyInstance) {
     }
   );
 }
+

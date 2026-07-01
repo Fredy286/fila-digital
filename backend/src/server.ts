@@ -1,6 +1,7 @@
 // backend/src/server.ts
 // Punto de entrada del servidor Fastify con configuración completa
 
+import "./lib/loadEnv"; // DEBE ir primero: carga .env antes que cualquier otro módulo
 import Fastify from "fastify";
 import fastifyJwt from "@fastify/jwt";
 import fastifyCors from "@fastify/cors";
@@ -44,8 +45,16 @@ export async function createServer() {
   // REGISTRO DE PLUGINS
   // ========================================================================
 
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret || jwtSecret.length < 32) {
+    throw new Error(
+      "JWT_SECRET no está configurado o es demasiado corto (mínimo 32 caracteres). " +
+        "Defínalo en el archivo backend/.env o en las variables de entorno antes de iniciar el servidor."
+    );
+  }
+
   await fastify.register(fastifyJwt, {
-    secret: process.env.JWT_SECRET || "dev-secret-change-in-production",
+    secret: jwtSecret,
     sign: {
       expiresIn: process.env.JWT_ACCESS_TOKEN_EXPIRY || "900s",
     },

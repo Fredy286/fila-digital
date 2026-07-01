@@ -1,0 +1,46 @@
+# Dependencias
+node_modules/
+**/node_modules/
+
+# Variables de entorno (NUNCA versionar secretos)
+.env
+.env.local
+.env.*.local
+**/.env
+**/.env.local
+# Sí se versionan las plantillas de ejemplo
+!**/.env.example
+
+# Builds / salidas de compilación
+dist/
+build/
+out/
+.next/
+**/dist/
+**/.next/
+# Cachés incrementales de TypeScript
+*.tsbuildinfo
+# Archivo autogenerado por Next.js (se regenera con `next dev`/`next build`)
+next-env.d.ts
+
+# Logs
+*.log
+*.err
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Scripts temporales / de depuración puntuales
+query_temp.js
+
+# Prisma (el cliente se regenera con `prisma generate`)
+# backend/node_modules/.prisma queda cubierto por node_modules/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+
+# Editores / IDE
+.vscode/
+.idea/
+*.swp

@@ -15,7 +15,9 @@
     "db:migrate:prod": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
     "db:generate": "prisma generate",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "db:carga": "tsx prisma/seed-carga.ts",
+    "db:carga:limpiar": "tsx prisma/seed-carga.ts --limpiar"
   },
   "dependencies": {
     "@fastify/cors": "^9.0.1",

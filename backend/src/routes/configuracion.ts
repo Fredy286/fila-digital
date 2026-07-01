@@ -1,18 +1,57 @@
-// backend/src/routes/configuracion.ts
+﻿// backend/src/routes/configuracion.ts
 // Rutas de configuración de sede
 
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { AuditLogService } from "../services/auditLogService";
 import { prisma } from "../lib/prisma";
+import { ClasificadorTurno } from "../services/clasificadorTurno";
 
 export async function configRouter(fastify: FastifyInstance) {
+  /**
+   * GET /api/config/:sedeId/estado-atencion
+   * Indica si la sede está atendiendo ahora mismo (horario + días). PÚBLICO:
+   * lo usa el formulario del paciente para bloquearse fuera de horario.
+   */
+  fastify.get<{ Params: { sedeId: string } }>(
+    "/:sedeId/estado-atencion",
+    async (request, reply) => {
+      try {
+        const sedeId = request.params.sedeId;
+        const abierto = await ClasificadorTurno.verificarSistemaAbierto(sedeId);
+
+        const configs = await prisma.configuracionSede.findMany({ where: { sede_id: sedeId } });
+        const map: Record<string, string> = {};
+        for (const c of configs) map[c.clave] = c.valor;
+
+        let dias: string[] = [];
+        try {
+          dias = map["dias_atencion"] ? JSON.parse(map["dias_atencion"]) : [];
+        } catch {
+          dias = [];
+        }
+
+        return reply.code(200).send({
+          success: true,
+          data: {
+            abierto,
+            horario_inicio: map["horario_inicio"] || map["horario_apertura"] || "07:00",
+            horario_fin: map["horario_fin"] || map["horario_cierre"] || "18:00",
+            dias_atencion: dias,
+          },
+          timestamp: new Date(),
+        });
+      } catch (error) {
+        throw error;
+      }
+    }
+  );
   /**
    * GET /api/config/:sedeId
    * Obtener toda la configuración de una sede
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId",
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const configuraciones = await prisma.configuracionSede.findMany({
           where: { sede_id: request.params.sedeId },
@@ -58,7 +97,7 @@ export async function configRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string; clave: string } }>(
     "/:sedeId/:clave",
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
         const config = await prisma.configuracionSede.findUnique({
           where: {
@@ -112,9 +151,9 @@ export async function configRouter(fastify: FastifyInstance) {
   fastify.patch<{ Params: { sedeId: string; clave: string }; Body: any }>(
     "/:sedeId/:clave",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
-        const context = (request as any).context;
+        const context = (request as any).requestCtx;
         const usuarioId = request.user.sub;
 
         // Verificar rol
@@ -125,7 +164,7 @@ export async function configRouter(fastify: FastifyInstance) {
           throw new Error("Solo coordinadores pueden cambiar configuración");
         }
 
-        const { valor, tipo } = request.body;
+        const { valor, tipo } = request.body as any;
 
         if (!valor) {
           throw new Error("Valor requerido");
@@ -214,9 +253,9 @@ export async function configRouter(fastify: FastifyInstance) {
   fastify.post<{ Params: { sedeId: string } }>(
     "/:sedeId/cerrar-sistema",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
-        const context = (request as any).context;
+        const context = (request as any).requestCtx;
         const usuarioId = request.user.sub;
 
         if (
@@ -290,9 +329,9 @@ export async function configRouter(fastify: FastifyInstance) {
   fastify.post<{ Params: { sedeId: string } }>(
     "/:sedeId/abrir-sistema",
     { onRequest: [fastify.authenticate] },
-    async (request: FastifyRequest, reply: FastifyReply) => {
+    async (request, reply) => {
       try {
-        const context = (request as any).context;
+        const context = (request as any).requestCtx;
         const usuarioId = request.user.sub;
 
         if (
@@ -344,3 +383,4 @@ export async function configRouter(fastify: FastifyInstance) {
     }
   );
 }
+
