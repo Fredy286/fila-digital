@@ -7,8 +7,8 @@ import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Fila Digital — Famisanar",
-  description: "Sistema de gestión de turnos con QR para sede Famisanar",
+  title: "Fila Digital — Clínica Piedecuesta",
+  description: "Sistema de gestión de turnos con QR para la Clínica Piedecuesta",
 };
 
 export const viewport: Viewport = {

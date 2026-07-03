@@ -3,10 +3,10 @@ const prisma = new PrismaClient();
 
 async function main() {
   await prisma.sede.updateMany({
-    where: { nombre: { contains: "Famisanar" } },
-    data: { nombre: "Sede Principal" },
+    where: { OR: [{ nombre: { contains: "Famisanar" } }, { nombre: "Sede Principal" }] },
+    data: { nombre: "Clínica Piedecuesta" },
   });
-  console.log("Sede renombrada a: Sede Principal");
+  console.log("Sede renombrada a: Clínica Piedecuesta");
   await prisma.$disconnect();
 }
 

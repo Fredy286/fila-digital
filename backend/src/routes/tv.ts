@@ -234,26 +234,19 @@ export async function tvRouter(fastify: FastifyInstance) {
 
         const sedeId = sesion!.sede_id;
 
-        // Turno más reciente llamado (para el banner)
-        const ultimoLlamado = await prisma.eventoTurno.findFirst({
-          where: {
-            tipo_evento: "TURNO_LLAMADO",
-            turno: { sede_id: sedeId },
-          },
-          include: {
-            turno: {
-              include: {
-                paciente: { select: { nombre_completo: true } },
-                consultorio: { select: { nombre: true } },
-                modulo: { select: { nombre: true, numero: true } },
-              },
+        // Turnos llamados (LLAMADO / LLAMADO_CONSULTORIO): permanecen en pantalla
+        // hasta que el trabajador registre la llegada del paciente, y turnos
+        // actualmente en admisiones (EN_ADMISIONES) o en consulta (EN_CONSULTA)
+        const [llamados, enAdmisiones, enConsulta] = await Promise.all([
+          prisma.turno.findMany({
+            where: { sede_id: sedeId, estado: { in: ["LLAMADO", "LLAMADO_CONSULTORIO"] } },
+            include: {
+              paciente: { select: { nombre_completo: true } },
+              consultorio: { select: { nombre: true } },
+              modulo: { select: { nombre: true, numero: true } },
             },
-          },
-          orderBy: { timestamp: "desc" },
-        });
-
-        // Turnos actualmente en admisiones (EN_ADMISIONES) y en consulta (EN_CONSULTA)
-        const [enAdmisiones, enConsulta] = await Promise.all([
+            orderBy: { actualizado_en: "desc" },
+          }),
           prisma.turno.findMany({
             where: { sede_id: sedeId, estado: "EN_ADMISIONES" },
             include: {
@@ -272,32 +265,18 @@ export async function tvRouter(fastify: FastifyInstance) {
           }),
         ]);
 
-        // Historial reciente (últimos 10 completados del día)
-        const hoy = new Date();
-        hoy.setHours(0, 0, 0, 0);
-        const historial = await prisma.turno.findMany({
-          where: { sede_id: sedeId, estado: "COMPLETADO", actualizado_en: { gte: hoy } },
-          include: {
-            paciente: { select: { nombre_completo: true } },
-            consultorio: { select: { nombre: true } },
-          },
-          orderBy: { actualizado_en: "desc" },
-          take: 10,
-        });
-
-        const llamadoActual = ultimoLlamado?.turno
-          ? {
-              codigo_turno: ultimoLlamado.turno.codigo_turno,
-              destino: ultimoLlamado.turno.consultorio?.nombre || ultimoLlamado.turno.modulo?.nombre || "MÓDULO",
-              nombre_paciente: mascararNombre(ultimoLlamado.turno.paciente?.nombre_completo || ""),
-              timestamp: ultimoLlamado.timestamp,
-            }
-          : null;
-
         return reply.code(200).send({
           success: true,
           data: {
-            llamado_actual: llamadoActual,
+            llamados: llamados.map((t) => ({
+              codigo_turno: t.codigo_turno,
+              destino:
+                t.estado === "LLAMADO_CONSULTORIO"
+                  ? t.consultorio?.nombre || "CONSULTORIO"
+                  : t.modulo?.nombre || "ADMISIONES",
+              nombre_paciente: mascararNombre(t.paciente?.nombre_completo || ""),
+              timestamp: t.actualizado_en,
+            })),
             en_admisiones: enAdmisiones.map((t) => ({
               codigo_turno: t.codigo_turno,
               nombre_paciente: mascararNombre(t.paciente?.nombre_completo || ""),
@@ -307,12 +286,6 @@ export async function tvRouter(fastify: FastifyInstance) {
               codigo_turno: t.codigo_turno,
               nombre_paciente: mascararNombre(t.paciente?.nombre_completo || ""),
               consultorio: t.consultorio?.nombre || "Consultorio",
-            })),
-            historial: historial.map((t) => ({
-              codigo_turno: t.codigo_turno,
-              destino: t.consultorio?.nombre || "Admisiones",
-              nombre_paciente: mascararNombre(t.paciente?.nombre_completo || ""),
-              completado_en: t.actualizado_en,
             })),
           },
           timestamp: new Date(),

@@ -153,6 +153,51 @@ export default function AdmisionesPage() {
     await ejecutarAccion(turnoId, "NO_SHOW", {}, `Turno ${codigo} marcado como ausente`);
   }
 
+  // Cita que no aparece registrada en el sistema de la clínica → pasa a la
+  // cola de admisiones con el mismo turno para resolverla en ventanilla
+  async function enviarAAdmisiones(turnoId: string, codigo: string) {
+    const ok = await confirm({
+      title: "Enviar a admisiones",
+      message: `¿La cita del turno ${codigo} no aparece registrada? El paciente pasará a la cola de admisiones con el mismo turno para ser llamado en ventanilla.`,
+      confirmLabel: "Enviar a admisiones",
+      cancelLabel: "Cancelar",
+      variant: "info",
+    });
+    if (!ok) return;
+    setAccionando(turnoId + "ENVIAR_ADMISIONES");
+    try {
+      await apiClient.enviarAdmisiones(turnoId);
+      await cargarDatos();
+      toast.success(`Turno ${codigo} enviado a la cola de admisiones`);
+    } catch (e: any) {
+      toast.error(e?.message || "Error al enviar a admisiones");
+    } finally {
+      setAccionando(null);
+    }
+  }
+
+  // Cancelar un turno que aún está en espera (p. ej. registro duplicado o error)
+  async function cancelarTurnoEnEspera(turnoId: string, codigo: string) {
+    const ok = await confirm({
+      title: "Cancelar turno",
+      message: `¿Desea cancelar el turno ${codigo}? El paciente saldrá de la cola.`,
+      confirmLabel: "Cancelar turno",
+      cancelLabel: "Volver",
+      variant: "danger",
+    });
+    if (!ok) return;
+    setAccionando(turnoId + "CANCELAR");
+    try {
+      await apiClient.cancelarTurno(turnoId);
+      await cargarDatos();
+      toast.success(`Turno ${codigo} cancelado`);
+    } catch (e: any) {
+      toast.error(e?.message || "Error al cancelar el turno");
+    } finally {
+      setAccionando(null);
+    }
+  }
+
   async function toggleModulo(modulo: any) {
     const nuevoEstado = modulo.estado === "ACTIVO" ? "PAUSADO" : "ACTIVO";
     const ok = await confirm({
@@ -201,7 +246,7 @@ export default function AdmisionesPage() {
     <div className="min-h-screen bg-transparent">
       {/* ── Header ── */}
       <div className="bg-white shadow-sm px-6 py-4">
-        <div className="max-w-7xl mx-auto flex justify-between items-center">
+        <div className="w-full flex justify-between items-center">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-blue-600 rounded-lg flex items-center justify-center text-white font-bold text-lg">A</div>
             <div>
@@ -230,7 +275,7 @@ export default function AdmisionesPage() {
 
       {/* ── KPIs ── */}
       <div className="bg-white border-b shadow-sm px-6 py-3">
-        <div className="max-w-7xl mx-auto grid grid-cols-2 md:grid-cols-6 gap-3">
+        <div className="w-full grid grid-cols-2 md:grid-cols-6 gap-3">
           {[
             { label: "Total hoy", valor: kpi?.totalTurnos ?? 0, color: "text-blue-600", dot: "bg-blue-500" },
             { label: "Completados", valor: kpi?.completados ?? 0, color: "text-green-600", dot: "bg-green-500" },
@@ -252,7 +297,7 @@ export default function AdmisionesPage() {
 
       {/* ── Tabs ── */}
       <div className="bg-white border-b px-6">
-        <div className="max-w-7xl mx-auto flex overflow-x-auto">
+        <div className="w-full flex overflow-x-auto">
           {[
             { id: "citas", label: `Citas programadas`, icon: "📅", badge: citasPendientes > 0 ? citasPendientes : null, badgeColor: "bg-indigo-500" },
             { id: "cola", label: `Cola admisiones`, icon: "🗣️", badge: colaActiva.length > 0 ? colaActiva.length : null, badgeColor: "bg-yellow-500" },
@@ -278,7 +323,7 @@ export default function AdmisionesPage() {
       </div>
 
       {/* ── Consultorios activos (barra lateral info) ── */}
-      <div className="max-w-7xl mx-auto px-6 pt-4">
+      <div className="w-full px-6 pt-4">
         {consultoriosActivos.length > 0 && (
           <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 mb-4 flex flex-wrap gap-2 items-center">
             <span className="text-blue-700 font-semibold text-sm shrink-0">Consultorios activos:</span>
@@ -292,7 +337,7 @@ export default function AdmisionesPage() {
         )}
       </div>
 
-      <div className="max-w-7xl mx-auto px-6 pb-6">
+      <div className="w-full px-6 pb-6">
 
         {/* ── CITAS PROGRAMADAS ── */}
         {vista === "citas" && (
@@ -329,7 +374,7 @@ export default function AdmisionesPage() {
                             setAccionando(null);
                           }
                         }}
-                        onNoSePresentó={marcarNoSePresentó}
+                        onEnviarAdmisiones={enviarAAdmisiones}
                       />
                     ))
                   )}
@@ -396,6 +441,7 @@ export default function AdmisionesPage() {
                   moduloBloqueado={miModuloBloqueado}
                   onAccion={ejecutarAccion}
                   onNoSePresentó={marcarNoSePresentó}
+                  onCancelar={cancelarTurnoEnEspera}
                   onReLlamar={reLlamarTurno}
                   onDerivar={async (turnoId: string, consultorioId: string) => {
                     setAccionando(turnoId + "DERIVAR");
@@ -502,13 +548,13 @@ function CitaCard({
   consultorios,
   accionando,
   onConfirmar,
-  onNoSePresentó,
+  onEnviarAdmisiones,
 }: {
   turno: any;
   consultorios: any[];
   accionando: string | null;
   onConfirmar: (turnoId: string, consultorioId: string) => Promise<void>;
-  onNoSePresentó: (turnoId: string, codigo: string) => Promise<void>;
+  onEnviarAdmisiones: (turnoId: string, codigo: string) => Promise<void>;
 }) {
   const [expandido, setExpandido] = useState(false);
   const [consultorioSel, setConsultorioSel] = useState("");
@@ -569,11 +615,12 @@ function CitaCard({
           {expandido ? "Ocultar" : "📋 Confirmar y asignar consultorio"}
         </button>
         <button
-          onClick={() => onNoSePresentó(turno.id, turno.codigo_turno)}
+          onClick={() => onEnviarAdmisiones(turno.id, turno.codigo_turno)}
           disabled={ocupado}
-          className="border border-orange-300 text-orange-600 hover:bg-orange-50 text-sm font-semibold px-3 py-2 rounded-lg transition disabled:opacity-40"
+          title="La cita no aparece registrada: el paciente pasa a la cola de admisiones con el mismo turno"
+          className="border border-blue-300 text-blue-600 hover:bg-blue-50 text-sm font-semibold px-3 py-2 rounded-lg transition disabled:opacity-40"
         >
-          No se presentó
+          🗣️ Enviar a admisiones
         </button>
       </div>
 
@@ -633,6 +680,7 @@ function TurnoAdmisionCard({
   moduloBloqueado,
   onAccion,
   onNoSePresentó,
+  onCancelar,
   onDerivar,
   onReLlamar,
 }: {
@@ -642,6 +690,7 @@ function TurnoAdmisionCard({
   moduloBloqueado: boolean;
   onAccion: (id: string, estado: string, extra?: Record<string, unknown>, msg?: string) => Promise<void>;
   onNoSePresentó: (turnoId: string, codigo: string) => Promise<void>;
+  onCancelar: (turnoId: string, codigo: string) => Promise<void>;
   onDerivar: (id: string, consultorioId: string) => Promise<void>;
   onReLlamar: (turnoId: string, codigo: string) => Promise<void>;
 }) {
@@ -719,8 +768,8 @@ function TurnoAdmisionCard({
             >
               📢 Llamar
             </BtnAccion>
-            <BtnAccion variante="peligro" deshabilitado={ocupado} onClick={() => onNoSePresentó(turno.id, turno.codigo_turno)}>
-              No se presentó
+            <BtnAccion variante="peligro" deshabilitado={ocupado} onClick={() => onCancelar(turno.id, turno.codigo_turno)}>
+              Cancelar turno
             </BtnAccion>
           </>
         )}

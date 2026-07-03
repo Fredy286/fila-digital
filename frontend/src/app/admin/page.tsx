@@ -520,7 +520,7 @@ export default function AdminPage() {
     <div className="min-h-screen bg-transparent">
       {/* ── Header ── */}
       <div className="bg-white shadow-sm px-6 py-4">
-        <div className="max-w-7xl mx-auto flex justify-between items-center">
+        <div className="w-full flex justify-between items-center">
           <div className="flex items-center gap-3">
             <div className={`w-10 h-10 rounded-lg flex items-center justify-center text-white font-bold text-sm ${esSuperAdmin ? "bg-purple-700" : "bg-purple-600"}`}>
               {esSuperAdmin ? "SA" : "CO"}
@@ -546,7 +546,7 @@ export default function AdminPage() {
 
       {/* ── Tabs ── */}
       <div className="bg-white border-b shadow-sm">
-        <div className="max-w-7xl mx-auto flex overflow-x-auto">
+        <div className="w-full flex overflow-x-auto">
           {TABS.map((t) => (
             <button key={t.id} onClick={() => setTab(t.id)}
               className={`px-5 py-4 font-semibold text-sm whitespace-nowrap border-b-2 transition ${tab === t.id ? "border-purple-600 text-purple-600" : "border-transparent text-gray-500 hover:text-gray-800"}`}
@@ -557,7 +557,7 @@ export default function AdminPage() {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto p-6">
+      <div className="w-full p-6">
         {error && (
           <div className="bg-red-50 border-l-4 border-red-500 p-4 mb-6 rounded-xl text-red-700 text-sm">⚠️ {error}</div>
         )}

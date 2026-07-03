@@ -141,4 +141,6 @@ export const apiClient = {
     request(`/api/admisiones/${sedeId}/cola-citas`),
   confirmarCita: (turnoId: string, consultorioId: string) =>
     request(`/api/admisiones/turnos/${turnoId}/confirmar-cita`, { method: "POST", body: JSON.stringify({ consultorio_id: consultorioId }) }),
+  enviarAdmisiones: (turnoId: string) =>
+    request(`/api/admisiones/turnos/${turnoId}/enviar-admisiones`, { method: "POST" }),
 };
