@@ -43,7 +43,7 @@ const TIPOS_ATENCION: {
 
 export default function PacientePage() {
   const [sedeId, setSedeId] = useState("");
-  const [sedeName, setSedeName] = useState("Centro Médico");
+  const [sedeName, setSedeName] = useState("Clínica Piedecuesta");
   const [paso, setPaso] = useState<"tipo" | "datos">("tipo");
   const [tipoAtencion, setTipoAtencion] = useState<TipoAtencion>("");
   const [numeroCita, setNumeroCita] = useState("");
@@ -195,13 +195,6 @@ export default function PacientePage() {
               </div>
             )}
           </div>
-
-          {turnoCreado.tiempo_estimado && (
-            <div className="bg-gray-50 rounded-xl px-6 py-4 mb-4 text-left">
-              <div className="text-gray-500 text-sm">Tiempo estimado de espera</div>
-              <div className="text-2xl font-bold text-gray-900">{turnoCreado.tiempo_estimado} minutos</div>
-            </div>
-          )}
 
           <div className="bg-blue-50 rounded-xl px-5 py-4 text-left">
             <div className="text-blue-700 font-semibold text-sm mb-2">¿Qué hacer ahora?</div>

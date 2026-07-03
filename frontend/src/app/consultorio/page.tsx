@@ -203,7 +203,7 @@ export default function ConsultorioPage() {
     return (
       <div className="min-h-screen bg-transparent">
         <div className="bg-white shadow-sm px-6 py-4">
-          <div className="max-w-5xl mx-auto flex justify-between items-center">
+          <div className="w-full flex justify-between items-center">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-gray-300 rounded-lg flex items-center justify-center text-white font-bold text-lg">C</div>
               <div>
@@ -227,7 +227,7 @@ export default function ConsultorioPage() {
             </button>
           </div>
         </div>
-        <div className="max-w-5xl mx-auto p-6">
+        <div className="w-full p-6">
           <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-8 text-center mb-6">
             <div className="w-16 h-16 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-4">
               <svg className="w-8 h-8 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -283,7 +283,7 @@ export default function ConsultorioPage() {
     <div className="min-h-screen bg-transparent">
       {/* ── Header ── */}
       <div className="bg-white shadow-sm px-6 py-4">
-        <div className="max-w-5xl mx-auto flex justify-between items-center">
+        <div className="w-full flex justify-between items-center">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-green-600 rounded-lg flex items-center justify-center text-white font-bold text-lg">
               C
@@ -327,7 +327,7 @@ export default function ConsultorioPage() {
         </div>
       </div>
 
-      <div className="max-w-5xl mx-auto p-6 space-y-6">
+      <div className="w-full p-6 space-y-6">
         {/* ── Turno en atención ── */}
         {turnoEnAtencion ? (
           <div className="bg-gradient-to-br from-green-50 to-emerald-50 border-2 border-green-400 rounded-2xl p-6">

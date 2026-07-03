@@ -11,13 +11,14 @@ interface LlamadoTV {
   timestamp: Date;
 }
 
-const DURACION_LLAMADO_MS = 6000; // Cada turno se muestra 6 segundos
-
 interface TurnoActivo {
   codigo_turno: string;
   nombre_paciente: string;
   lugar: string; // módulo o consultorio
 }
+
+// Un llamado se resalta (pulso) durante este tiempo tras ser llamado/re-llamado
+const RESALTADO_MS = 12000;
 
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:3001";
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
@@ -26,51 +27,33 @@ export default function TVPage() {
   const params = useParams();
   const token = params.token as string;
 
-  const [sedeNombre, setSedeNombre] = useState("Famisanar");
+  const [sedeNombre, setSedeNombre] = useState("Clínica Piedecuesta");
   const [sedeId, setSedeId] = useState<string | null>(null);
-  const [llamadoActual, setLlamadoActual] = useState<LlamadoTV | null>(null);
-  // Cola FIFO de llamados pendientes — usamos ref para no provocar re-renders en cada push
-  const colaLlamadosRef = useRef<LlamadoTV[]>([]);
-  const mostrandoRef = useRef(false);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Todos los turnos llamados permanecen en pantalla hasta que el trabajador
+  // (admisiones o consultorio) registre que el paciente se presentó.
+  const [llamados, setLlamados] = useState<LlamadoTV[]>([]);
+  // Momento local del último llamado/re-llamado por código (para el resaltado)
+  const llamadosRecientesRef = useRef<Record<string, number>>({});
   // Un único AudioContext reutilizable (crear uno por llamado agota el límite del navegador y el sonido deja de oírse)
   const audioCtxRef = useRef<AudioContext | null>(null);
   const [enAdmisiones, setEnAdmisiones] = useState<TurnoActivo[]>([]);
   const [enConsulta, setEnConsulta] = useState<TurnoActivo[]>([]);
-  const [historial, setHistorial] = useState<LlamadoTV[]>([]);
   const [conexionOk, setConexionOk] = useState(false);
   const [tokenValido, setTokenValido] = useState<boolean | null>(null);
   const [hora, setHora] = useState(new Date());
+  // El navegador bloquea el audio hasta el primer gesto del usuario (política
+  // de autoplay). Mientras esté bloqueado mostramos un aviso en pantalla.
+  const [audioBloqueado, setAudioBloqueado] = useState(false);
 
-  // Reloj
+  // Reloj (además fuerza re-render cada segundo → el resaltado expira solo)
   useEffect(() => {
     const t = setInterval(() => setHora(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
 
-  // Cola rotativa: procesarCola como ref para evitar problemas de closure circular
-  const procesarColaRef = useRef<() => void>(null as any);
-  procesarColaRef.current = () => {
-    if (mostrandoRef.current) return;
-    if (colaLlamadosRef.current.length === 0) return;
-    mostrandoRef.current = true;
-    const siguiente = colaLlamadosRef.current.shift()!;
-    setLlamadoActual(siguiente);
-    reproducirSonido();
-    timeoutRef.current = setTimeout(() => {
-      setLlamadoActual(null);
-      mostrandoRef.current = false;
-      procesarColaRef.current(); // siguiente en cola
-    }, DURACION_LLAMADO_MS);
-  };
-
-  const encolarLlamado = useCallback((llamado: LlamadoTV) => {
-    colaLlamadosRef.current.push(llamado);
-    procesarColaRef.current();
-  }, []);
-
-  // Cargar estado actual desde la API (recupera estado tras refresco)
-  const cargarEstadoActual = useCallback(async (encolarBanner = false) => {
+  // Cargar estado actual desde la API — única fuente de verdad de la pantalla.
+  // Se invoca al cargar, al reconectar y ante cualquier evento de cambio.
+  const cargarEstadoActual = useCallback(async () => {
     if (!token) return;
     try {
       const res = await fetch(`${API_URL}/api/tv/${token}/estado-actual`);
@@ -79,19 +62,13 @@ export default function TVPage() {
       const data = json?.data;
       if (!data) return;
 
-      // El banner de llamado solo se recupera al cargar/refrescar la página.
-      // En tiempo real lo manejan los eventos tv:llamado; así evitamos repetir
-      // un llamado viejo en cada actualización de estado.
-      if (encolarBanner && data.llamado_actual) {
-        const age = Date.now() - new Date(data.llamado_actual.timestamp).getTime();
-        if (age < 20000) {
-          encolarLlamado({
-            codigo_turno: data.llamado_actual.codigo_turno,
-            destino: data.llamado_actual.destino,
-            nombre_parcial: data.llamado_actual.nombre_paciente,
-            timestamp: new Date(data.llamado_actual.timestamp),
-          });
-        }
+      if (data.llamados) {
+        setLlamados(data.llamados.map((t: any) => ({
+          codigo_turno: t.codigo_turno,
+          destino: t.destino,
+          nombre_parcial: t.nombre_paciente,
+          timestamp: new Date(t.timestamp),
+        })));
       }
 
       if (data.en_admisiones) {
@@ -109,17 +86,8 @@ export default function TVPage() {
           lugar: t.consultorio,
         })));
       }
-
-      if (data.historial) {
-        setHistorial(data.historial.map((t: any) => ({
-          codigo_turno: t.codigo_turno,
-          destino: t.destino,
-          nombre_parcial: t.nombre_paciente,
-          timestamp: new Date(t.completado_en),
-        })));
-      }
     } catch { /* silencioso */ }
-  }, [token, encolarLlamado]);
+  }, [token]);
 
   useEffect(() => {
     if (!token) return;
@@ -131,12 +99,12 @@ export default function TVPage() {
         if (!res.ok) { setTokenValido(false); return; }
         const json = await res.json();
         const sid = json?.data?.sede?.id;
-        setSedeNombre(json?.data?.sede?.nombre || "Famisanar");
+        setSedeNombre(json?.data?.sede?.nombre || "Clínica Piedecuesta");
         setSedeId(sid);
         setTokenValido(true);
 
-        // Cargar estado persistente antes de conectar WS (recuperar banner)
-        await cargarEstadoActual(true);
+        // Cargar estado persistente antes de conectar WS
+        await cargarEstadoActual();
 
         socket = io(WS_URL, {
           transports: ["websocket", "polling"],
@@ -149,52 +117,25 @@ export default function TVPage() {
           setConexionOk(true);
           socket!.emit("join:sede", sid);
           if (sid) socket!.emit("tv:conectar", { token, sede_id: sid });
-          // Al reconectar, recargar estado desde BD (recuperar banner reciente)
-          cargarEstadoActual(true);
+          // Al reconectar, recargar estado desde BD
+          cargarEstadoActual();
         });
 
         socket.on("disconnect", () => setConexionOk(false));
 
-        // Nuevo turno llamado → encolar para mostrar de forma secuencial
+        // Nuevo llamado (o re-llamado) → sonido + resaltado + recargar lista
         socket.on("tv:llamado", (evento: any) => {
-          encolarLlamado({
-            codigo_turno: evento.data?.codigo_turno ?? evento.codigo_turno,
-            destino: evento.data?.destino ?? evento.destino,
-            nombre_parcial: evento.data?.nombre_paciente ?? "",
-            timestamp: new Date(),
-          });
+          const codigo = evento.data?.codigo_turno ?? evento.codigo_turno;
+          if (codigo) llamadosRecientesRef.current[codigo] = Date.now();
+          reproducirSonido();
+          cargarEstadoActual();
         });
 
-        // Turno en atención en admisiones o consultorio
-        socket.on("tv:en_atencion", (evento: any) => {
-          const d = evento.data;
-          if (!d?.codigo_turno) return;
-          // Recargar solo paneles laterales (sin re-encolar el banner)
-          cargarEstadoActual(false);
-        });
-
-        // Turno finalizado
-        socket.on("tv:libre", (evento: any) => {
-          const codigo = evento.data?.codigo_turno;
-          if (!codigo) return;
-          // Mover de en_consulta/en_admisiones a historial
-          setEnAdmisiones((prev) => prev.filter((x) => x.codigo_turno !== codigo));
-          setEnConsulta((prev) => {
-            const item = prev.find((x) => x.codigo_turno === codigo);
-            if (item) {
-              setHistorial((h) => [{
-                codigo_turno: item.codigo_turno,
-                destino: item.lugar,
-                nombre_parcial: item.nombre_paciente,
-                timestamp: new Date(),
-              }, ...h.slice(0, 9)]);
-            }
-            return prev.filter((x) => x.codigo_turno !== codigo);
-          });
-        });
-
-        // Cualquier cambio de estado recarga los paneles
-        socket.on("turno:estado_cambio", () => cargarEstadoActual(false));
+        // Paciente se presentó / turno finalizado / cualquier cambio de estado
+        // → recargar desde el servidor (el llamado sale solo de la pantalla)
+        socket.on("tv:en_atencion", () => cargarEstadoActual());
+        socket.on("tv:libre", () => cargarEstadoActual());
+        socket.on("turno:estado_cambio", () => cargarEstadoActual());
         socket.on("turno:nuevo", () => { /* no necesitamos hacer nada en TV */ });
 
         socket.on("tv:desconectar", () => setTokenValido(false));
@@ -206,17 +147,26 @@ export default function TVPage() {
     init();
     return () => {
       socket?.disconnect();
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
     };
-  }, [token, cargarEstadoActual, encolarLlamado]);
+  }, [token, cargarEstadoActual]);
 
-  function reproducirSonido() {
+  function obtenerAudioCtx(): AudioContext | null {
     try {
       if (!audioCtxRef.current) {
         audioCtxRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
       }
-      const ctx = audioCtxRef.current;
+      return audioCtxRef.current;
+    } catch {
+      return null;
+    }
+  }
+
+  function reproducirSonido() {
+    const ctx = obtenerAudioCtx();
+    if (!ctx) return;
+    try {
       const tocar = () => {
+        setAudioBloqueado(false);
         [523, 659, 784].forEach((freq, i) => {
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
@@ -230,19 +180,82 @@ export default function TVPage() {
           osc.stop(ctx.currentTime + i * 0.15 + 0.35);
         });
       };
-      // Los navegadores modernos suspenden AudioContext hasta que haya interacción
+      // Los navegadores suspenden el AudioContext hasta que haya interacción:
+      // si resume() falla, marcamos el bloqueo para avisar en pantalla.
       if (ctx.state === "suspended") {
-        ctx.resume().then(tocar).catch(() => {});
+        ctx.resume().then(tocar).catch(() => setAudioBloqueado(true));
+        // resume() puede quedar pendiente indefinidamente sin gesto del usuario
+        setTimeout(() => {
+          if (audioCtxRef.current?.state === "suspended") setAudioBloqueado(true);
+        }, 500);
       } else {
         tocar();
       }
     } catch { /* sin audio */ }
   }
 
+  // Detectar el bloqueo de audio al cargar y desbloquear con el primer gesto
+  // (clic/toque/tecla). Al desbloquear suena la campanita como confirmación.
+  useEffect(() => {
+    if (tokenValido !== true) return;
+    const ctx = obtenerAudioCtx();
+    if (!ctx) return;
+    if (ctx.state !== "suspended") return;
+
+    setAudioBloqueado(true);
+    const desbloquear = () => {
+      const c = obtenerAudioCtx();
+      if (!c) return;
+      c.resume()
+        .then(() => {
+          setAudioBloqueado(false);
+          quitar();
+          reproducirSonido();
+        })
+        .catch(() => {});
+    };
+    const quitar = () => {
+      document.removeEventListener("pointerdown", desbloquear);
+      document.removeEventListener("keydown", desbloquear);
+    };
+    document.addEventListener("pointerdown", desbloquear);
+    document.addEventListener("keydown", desbloquear);
+    return quitar;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tokenValido]);
+
   const horaStr = hora.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   const fechaStr = hora.toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
   const hayActivos = enAdmisiones.length > 0 || enConsulta.length > 0;
+
+  // Resaltar los llamados recientes (llamado nuevo o re-llamado)
+  function esReciente(l: LlamadoTV): boolean {
+    const ahora = hora.getTime();
+    const local = llamadosRecientesRef.current[l.codigo_turno] || 0;
+    return ahora - l.timestamp.getTime() < RESALTADO_MS || ahora - local < RESALTADO_MS;
+  }
+
+  // Tamaños que se adaptan a la cantidad de llamados en pantalla
+  const n = llamados.length;
+  const gridCls =
+    n === 1 ? "grid-cols-1 max-w-3xl xl:max-w-5xl"
+    : n === 2 ? "grid-cols-1 md:grid-cols-2 max-w-6xl"
+    : n <= 4 ? "grid-cols-2 max-w-6xl"
+    : n <= 8 ? "grid-cols-2 xl:grid-cols-3 max-w-7xl"
+    : "grid-cols-3 xl:grid-cols-4 max-w-7xl";
+  const codigoCls =
+    n === 1 ? "text-6xl sm:text-8xl xl:text-9xl"
+    : n === 2 ? "text-5xl sm:text-6xl xl:text-8xl"
+    : n <= 4 ? "text-4xl sm:text-5xl xl:text-7xl"
+    : n <= 8 ? "text-3xl sm:text-4xl xl:text-6xl"
+    : "text-2xl sm:text-3xl xl:text-4xl";
+  const destinoCls =
+    n === 1 ? "text-3xl sm:text-4xl xl:text-6xl"
+    : n === 2 ? "text-2xl sm:text-3xl xl:text-4xl"
+    : n <= 4 ? "text-xl sm:text-2xl xl:text-3xl"
+    : n <= 8 ? "text-lg sm:text-xl xl:text-2xl"
+    : "text-base sm:text-lg xl:text-xl";
 
   if (tokenValido === false) {
     return (
@@ -297,30 +310,46 @@ export default function TVPage() {
         </div>
       )}
 
-      {/* ── Cuerpo: contenido principal + panel lateral ── */}
+      {/* Audio bloqueado por el navegador: se activa con un toque/clic */}
+      {audioBloqueado && (
+        <div className="bg-amber-500 text-white text-center py-2 text-base font-bold shrink-0">
+          🔇 Toque la pantalla una vez para activar el sonido de los llamados
+        </div>
+      )}
+
+      {/* ── Cuerpo: llamados + panel lateral ── */}
       <div className="flex-1 flex overflow-hidden">
 
-        {/* ── Zona principal (llamado + historial) ── */}
-        <div className="flex-1 flex flex-col items-center justify-center px-8 py-6 gap-6 overflow-hidden">
+        {/* ── Zona principal: turnos llamados ── */}
+        <div className="flex-1 flex flex-col items-center justify-center px-4 sm:px-8 py-4 sm:py-6 overflow-hidden">
 
-          {/* Banner de llamado activo */}
-          {llamadoActual ? (
-            <div className="w-full max-w-3xl xl:max-w-5xl">
-              <div className="bg-blue-600 rounded-3xl p-1 shadow-2xl animate-pulse">
-                <div className="bg-white rounded-2xl px-4 sm:px-8 py-5 sm:py-6 text-center">
-                  <p className="text-blue-600 text-base sm:text-xl xl:text-3xl font-bold mb-3 sm:mb-4 tracking-widest uppercase">
-                    📢 LLAMANDO AHORA
-                  </p>
-                  <div className="bg-blue-50 rounded-2xl py-4 sm:py-6 px-4 sm:px-6 mb-4 sm:mb-5 border-2 border-blue-200">
-                    <p className="text-gray-900 text-6xl sm:text-8xl xl:text-9xl font-black font-mono tracking-wider break-all">
-                      {llamadoActual.codigo_turno}
-                    </p>
-                    {llamadoActual.nombre_parcial && (
-                      <p className="text-gray-500 text-lg sm:text-xl xl:text-3xl mt-2 font-semibold">{llamadoActual.nombre_parcial}</p>
-                    )}
-                  </div>
-                  <p className="text-gray-600 text-lg sm:text-xl xl:text-3xl mb-1">Por favor diríjase a:</p>
-                  <p className="text-blue-700 text-3xl sm:text-4xl xl:text-6xl font-black">{llamadoActual.destino}</p>
+          {llamados.length > 0 ? (
+            <div className="w-full h-full flex flex-col items-center justify-center min-h-0">
+              <p className="text-blue-600 text-base sm:text-xl xl:text-3xl font-bold mb-3 sm:mb-5 tracking-widest uppercase text-center shrink-0">
+                📢 Turnos llamados — diríjase al lugar indicado
+              </p>
+              {/* m-auto en la cuadrícula (no items-center en el contenedor): centra
+                  cuando cabe y alinea arriba cuando desborda, sin recortar filas */}
+              <div className="w-full flex-1 min-h-0 overflow-y-auto flex">
+                <div className={`grid gap-3 sm:gap-4 w-full m-auto ${gridCls}`}>
+                  {llamados.map((l) => (
+                    <div
+                      key={l.codigo_turno}
+                      className={`bg-blue-600 rounded-3xl p-1 shadow-xl ${esReciente(l) ? "animate-pulse ring-4 ring-blue-300" : ""}`}
+                    >
+                      <div className="bg-white rounded-[1.35rem] px-3 sm:px-5 py-3 sm:py-5 text-center h-full flex flex-col justify-center">
+                        <div className="bg-blue-50 rounded-2xl py-2 sm:py-4 px-2 sm:px-4 mb-2 sm:mb-3 border-2 border-blue-200">
+                          <p className={`text-gray-900 font-black font-mono tracking-wider break-all ${codigoCls}`}>
+                            {l.codigo_turno}
+                          </p>
+                          {l.nombre_parcial && (
+                            <p className="text-gray-500 text-sm sm:text-lg xl:text-2xl mt-1 font-semibold">{l.nombre_parcial}</p>
+                          )}
+                        </div>
+                        <p className={`text-blue-700 font-black ${destinoCls}`}>{l.destino}</p>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
@@ -331,29 +360,6 @@ export default function TVPage() {
               </div>
               <p className="text-2xl sm:text-3xl xl:text-5xl font-bold text-gray-700">Esperando turno...</p>
               <p className="text-gray-400 text-base sm:text-lg xl:text-2xl mt-2">Esté atento a esta pantalla cuando sea llamado</p>
-            </div>
-          )}
-
-          {/* Historial de turnos atendidos */}
-          {historial.length > 0 && (
-            <div className="w-full max-w-3xl">
-              <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-2 text-center">
-                Turnos recientes
-              </p>
-              <div className="flex gap-3 overflow-x-auto justify-center flex-wrap">
-                {historial.slice(0, 8).map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="shrink-0 bg-gray-100 border border-gray-200 rounded-xl px-4 py-3 text-center min-w-[90px]"
-                  >
-                    <p className="text-gray-500 text-xs mb-1">Turno</p>
-                    <p className="text-gray-700 text-xl font-black font-mono">{item.codigo_turno}</p>
-                    <p className="text-gray-400 text-xs mt-1">
-                      {new Date(item.timestamp).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}
-                    </p>
-                  </div>
-                ))}
-              </div>
             </div>
           )}
         </div>
@@ -406,7 +412,7 @@ export default function TVPage() {
 
       {/* ── Pie ── */}
       <div className="bg-white text-center py-2 text-gray-400 text-xs border-t border-gray-100 shrink-0">
-        Permanezca en la sala de espera · Fila Digital — Famisanar
+        Permanezca en la sala de espera · Fila Digital — Clínica Piedecuesta
       </div>
     </div>
   );

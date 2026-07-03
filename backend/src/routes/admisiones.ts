@@ -426,6 +426,106 @@ export async function admisionesRouter(fastify: FastifyInstance) {
   );
 
   /**
+   * POST /api/admisiones/turnos/:turnoId/enviar-admisiones
+   * La cita del paciente no aparece registrada en el sistema de la clínica:
+   * el turno pasa a la cola de admisiones (mismo código) para que sea llamado
+   * en ventanilla y allí le resuelvan/agenden la cita.
+   */
+  fastify.post<{ Params: { turnoId: string } }>(
+    "/turnos/:turnoId/enviar-admisiones",
+    { onRequest: [fastify.authenticate] },
+    async (request, reply) => {
+      try {
+        const usuarioId = request.user.sub;
+
+        const turno = await prisma.turno.findUnique({
+          where: { id: request.params.turnoId },
+        });
+
+        if (!turno) {
+          return reply.code(404).send({
+            success: false,
+            error: { message: "Turno no encontrado" },
+            timestamp: new Date(),
+          });
+        }
+
+        if (turno.tipo_cola !== "CONSULTORIO_DIRECTO") {
+          return reply.code(400).send({
+            success: false,
+            error: { message: "Este turno ya está en la cola de admisiones" },
+            timestamp: new Date(),
+          });
+        }
+
+        if (turno.estado !== "EN_ESPERA") {
+          return reply.code(400).send({
+            success: false,
+            error: { message: `Solo se pueden enviar a admisiones citas pendientes de confirmar (estado actual: ${turno.estado})` },
+            timestamp: new Date(),
+          });
+        }
+
+        const [turnoActualizado] = await prisma.$transaction([
+          prisma.turno.update({
+            where: { id: turno.id },
+            data: {
+              tipo_cola: "ADMISIONES",
+              observaciones: "Cita no registrada — enviado a admisiones para verificar/agendar",
+            },
+            include: { paciente: true },
+          }),
+          prisma.eventoTurno.create({
+            data: {
+              turno_id: turno.id,
+              estado_anterior: turno.estado,
+              estado_nuevo: turno.estado, // sigue EN_ESPERA; lo que cambia es la cola
+              tipo_evento: "TURNO_REASIGNADO",
+              fuente: "ADMISIONES",
+              usuario_id: usuarioId,
+              observacion: "Cita no registrada: turno enviado a cola de admisiones",
+              ip_origen: request.ip,
+              user_agent: request.headers["user-agent"],
+            },
+          }),
+        ]);
+
+        await AuditLogService.log({
+          usuario_id: usuarioId,
+          sede_id: turno.sede_id,
+          accion: "CITA_ENVIADA_ADMISIONES",
+          entidad: "turno",
+          entidad_id: turno.id,
+          ip_origen: request.ip,
+          user_agent: request.headers["user-agent"],
+          metodo_http: "POST",
+          endpoint_api: "/api/admisiones/turnos/:turnoId/enviar-admisiones",
+          status_respuesta: 200,
+          datos_despues: { tipo_cola: "ADMISIONES" },
+        });
+
+        const io = (fastify as any).io;
+        io.to(`sede:${turno.sede_id}`).emit("turno:estado_cambio", {
+          tipo: "turno:estado_cambio",
+          sedeId: turno.sede_id,
+          data: turnoActualizado,
+          timestamp: new Date(),
+          source: "backend",
+        });
+
+        return reply.code(200).send({
+          success: true,
+          data: turnoActualizado,
+          message: "Turno enviado a la cola de admisiones",
+          timestamp: new Date(),
+        });
+      } catch (error) {
+        throw error;
+      }
+    }
+  );
+
+  /**
    * GET /api/admisiones/:sedeId/historial-reciente
    * Últimas acciones realizadas
    */

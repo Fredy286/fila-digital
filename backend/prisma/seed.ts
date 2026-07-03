@@ -15,10 +15,10 @@ async function main() {
   // ── 1. Sede ──────────────────────────────────────────────────────────────
   console.log("📍 Creando sede...");
   const sede = await prisma.sede.upsert({
-    where: { nombre: "Sede Principal" },
+    where: { nombre: "Clínica Piedecuesta" },
     update: {},
     create: {
-      nombre: "Sede Principal",
+      nombre: "Clínica Piedecuesta",
       direccion: "",
       ciudad: "",
       departamento: "",
