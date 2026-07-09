@@ -5,14 +5,7 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../lib/prisma";
 import crypto from "crypto";
 import QRCode from "qrcode";
-
-/** Devuelve las primeras 2 letras del primer nombre + asteriscos: "Pedro" → "Pe***" */
-function mascararNombre(nombre: string): string {
-  if (!nombre) return "";
-  const primero = nombre.trim().split(" ")[0] || "";
-  if (primero.length <= 2) return primero + "***";
-  return primero.slice(0, 2) + "*".repeat(Math.min(primero.length - 2, 3));
-}
+import { requireSedeAccess, sedeAutorizada, rechazarSedeAjena } from "../middleware";
 
 /** Verifica que la sesión existe, está activa y no ha expirado */
 function sesionEsValida(sesion: { activo: boolean; expira_en: Date | null } | null): boolean {
@@ -46,6 +39,10 @@ export async function tvRouter(fastify: FastifyInstance) {
 
         if (!sede_id) {
           throw new Error("sede_id requerido");
+        }
+
+        if (!sedeAutorizada(request, sede_id)) {
+          return rechazarSedeAjena(reply);
         }
 
         // Generar token seguro
@@ -274,17 +271,17 @@ export async function tvRouter(fastify: FastifyInstance) {
                 t.estado === "LLAMADO_CONSULTORIO"
                   ? t.consultorio?.nombre || "CONSULTORIO"
                   : t.modulo?.nombre || "ADMISIONES",
-              nombre_paciente: mascararNombre(t.paciente?.nombre_completo || ""),
+              nombre_paciente: t.paciente?.nombre_completo || "",
               timestamp: t.actualizado_en,
             })),
             en_admisiones: enAdmisiones.map((t) => ({
               codigo_turno: t.codigo_turno,
-              nombre_paciente: mascararNombre(t.paciente?.nombre_completo || ""),
+              nombre_paciente: t.paciente?.nombre_completo || "",
               modulo: t.modulo?.nombre || "Admisiones",
             })),
             en_consulta: enConsulta.map((t) => ({
               codigo_turno: t.codigo_turno,
-              nombre_paciente: mascararNombre(t.paciente?.nombre_completo || ""),
+              nombre_paciente: t.paciente?.nombre_completo || "",
               consultorio: t.consultorio?.nombre || "Consultorio",
             })),
           },
@@ -331,6 +328,10 @@ export async function tvRouter(fastify: FastifyInstance) {
           });
         }
 
+        if (!sedeAutorizada(request, sesion.sede_id)) {
+          return rechazarSedeAjena(reply);
+        }
+
         // Emitir evento para desconectar TV antes de eliminar
         const io = (fastify as any).io;
         io.to(`tv:${sesion.sede_id}`).emit("tv:desconectar", {
@@ -359,7 +360,7 @@ export async function tvRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/sesiones/:sedeId",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const context = (request as any).requestCtx;

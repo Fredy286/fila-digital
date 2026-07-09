@@ -6,6 +6,9 @@ import Fastify from "fastify";
 import fastifyJwt from "@fastify/jwt";
 import fastifyCors from "@fastify/cors";
 import fastifyRateLimit from "@fastify/rate-limit";
+import fastifyMultipart from "@fastify/multipart";
+import fastifyStatic from "@fastify/static";
+import path from "path";
 import { Server as SocketIOServer } from "socket.io";
 import { prisma } from "./lib/prisma";
 import { setupWebSocket } from "./websocket/setup";
@@ -87,6 +90,22 @@ export async function createServer() {
     allowList: ["127.0.0.1"],
   });
 
+  // Subida de archivos (videos de anuncios para TV)
+  await fastify.register(fastifyMultipart, {
+    limits: {
+      fileSize: 100 * 1024 * 1024, // 100 MB por video
+      files: 1,
+    },
+  });
+
+  // Servir los videos subidos (nombres de archivo aleatorios, soporta Range
+  // para que el <video> de la TV pueda buscar/reproducir en streaming)
+  await fastify.register(fastifyStatic, {
+    root: path.join(process.cwd(), "uploads"),
+    prefix: "/uploads/",
+    decorateReply: false,
+  });
+
   // ========================================================================
   // MIDDLEWARE PERSONALIZADO
   // ========================================================================
@@ -154,6 +173,7 @@ export async function createServer() {
   const { tvRouter } = await import("./routes/tv");
   const { auditRouter } = await import("./routes/auditoria");
   const { adminRouter } = await import("./routes/admin");
+  const { videosRouter } = await import("./routes/videos");
 
   fastify.register(authRouter, { prefix: "/api/auth" });
   fastify.register(turnosRouter, { prefix: "/api/turnos" });
@@ -163,6 +183,7 @@ export async function createServer() {
   fastify.register(tvRouter, { prefix: "/api/tv" });
   fastify.register(auditRouter, { prefix: "/api/auditoria" });
   fastify.register(adminRouter, { prefix: "/api/admin" });
+  fastify.register(videosRouter, { prefix: "/api/videos" });
 
   // ========================================================================
   // MANEJO DE ERRORES

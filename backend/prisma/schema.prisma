@@ -7,7 +7,7 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-/// Sede de la clínica Famisanar
+/// Sede de la Clínica Piedecuesta
 /// Una sede es una ubicación física con su propio conjunto de módulos,
 /// consultorios, configuración de horarios y usuarios asignados.
 model Sede {
@@ -29,9 +29,28 @@ model Sede {
   sesionesTV      SesionTV[]
   turnos          Turno[]
   usuarios        UsuarioSedeRol[]
+  videosTV        VideoTV[]
 
   @@index([activo])
   @@index([nombre])
+}
+
+/// Video de anuncios para la pantalla TV
+/// Subido por el superadmin o el coordinador de la sede; se reproduce en
+/// bucle en la mini-pantalla de la TV de esa sede.
+model VideoTV {
+  id         String   @id @default(cuid())
+  sede_id    String
+  titulo     String
+  archivo    String   @unique
+  mime       String
+  tamano     Int
+  creado_por String?
+  creado_en  DateTime @default(now())
+  sede       Sede     @relation(fields: [sede_id], references: [id], onDelete: Cascade)
+  usuario    Usuario? @relation("VideoCreador", fields: [creado_por], references: [id])
+
+  @@index([sede_id])
 }
 
 /// Usuario del sistema
@@ -56,6 +75,7 @@ model Usuario {
   eventosCreados              EventoTurno[]       @relation("EventoCreador")
   modulosAsignados            ModuloAdmision[]    @relation("ModuloAsignado")
   sedeRoles                   UsuarioSedeRol[]
+  videosSubidos               VideoTV[]           @relation("VideoCreador")
 
   @@index([email])
   @@index([estado])

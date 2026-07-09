@@ -9,6 +9,9 @@ const inter = Inter({ subsets: ["latin"] });
 export const metadata: Metadata = {
   title: "Fila Digital — Clínica Piedecuesta",
   description: "Sistema de gestión de turnos con QR para la Clínica Piedecuesta",
+  icons: {
+    icon: "/logo-icon.svg",
+  },
 };
 
 export const viewport: Viewport = {

@@ -6,6 +6,7 @@ import { TurnoService } from "../services/turnoService";
 import { AuditLogService } from "../services/auditLogService";
 import { prisma } from "../lib/prisma";
 import { KPIDia } from "../types";
+import { requireSedeAccess, sedeAutorizada, rechazarSedeAjena } from "../middleware";
 
 export async function admisionesRouter(fastify: FastifyInstance) {
   /**
@@ -14,18 +15,9 @@ export async function admisionesRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string }; Querystring: { modulo_id?: string } }>(
     "/:sedeId/cola",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
-        const context = (request as any).requestCtx;
-
-        // Verificar acceso a la sede
-        if (context?.sedeId && context.sedeId !== request.params.sedeId) {
-          if (context?.rol !== "SUPERADMIN") {
-            throw new Error("No tiene acceso a esta sede");
-          }
-        }
-
         const moduloId = request.query.modulo_id;
         const cola = await TurnoService.obtenerColaAdmisiones(
           request.params.sedeId,
@@ -49,7 +41,7 @@ export async function admisionesRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/modulos",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const modulos = await prisma.moduloAdmision.findMany({
@@ -107,7 +99,7 @@ export async function admisionesRouter(fastify: FastifyInstance) {
    */
   fastify.patch<{ Params: { sedeId: string; moduloId: string }; Body: any }>(
     "/:sedeId/modulos/:moduloId/estado",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const usuarioId = request.user.sub;
@@ -168,7 +160,7 @@ export async function admisionesRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/kpi",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const hoy = new Date();
@@ -274,7 +266,7 @@ export async function admisionesRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/cola-citas",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const hoy = new Date();
@@ -377,6 +369,19 @@ export async function admisionesRouter(fastify: FastifyInstance) {
           });
         }
 
+        if (!sedeAutorizada(request, turno.sede_id)) {
+          return rechazarSedeAjena(reply);
+        }
+
+        // El consultorio debe pertenecer a la misma sede del turno
+        if (consultorioTarget.sede_id !== turno.sede_id) {
+          return reply.code(400).send({
+            success: false,
+            error: { message: "El consultorio pertenece a otra sede" },
+            timestamp: new Date(),
+          });
+        }
+
         if (turno.estado !== "EN_ESPERA") {
           return reply.code(400).send({
             success: false,
@@ -448,6 +453,10 @@ export async function admisionesRouter(fastify: FastifyInstance) {
             error: { message: "Turno no encontrado" },
             timestamp: new Date(),
           });
+        }
+
+        if (!sedeAutorizada(request, turno.sede_id)) {
+          return rechazarSedeAjena(reply);
         }
 
         if (turno.tipo_cola !== "CONSULTORIO_DIRECTO") {
@@ -531,7 +540,7 @@ export async function admisionesRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/historial-reciente",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const hace1hora = new Date(Date.now() - 60 * 60 * 1000);

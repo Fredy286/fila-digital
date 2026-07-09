@@ -6,10 +6,44 @@ import { prisma } from "../lib/prisma";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { AuditLogService } from "../services/auditLogService";
+import { requireSedeAccess, sedeAutorizada, rechazarSedeAjena } from "../middleware";
 
 export async function adminRouter(fastify: FastifyInstance) {
   function getRol(request: any): string {
     return (request as any).requestCtx?.rol || "";
+  }
+
+  /**
+   * Verifica que el usuario objetivo puede ser gestionado por quien hace la
+   * petición: el SUPERADMIN gestiona a cualquiera; un coordinador solo a
+   * usuarios de su propia sede y nunca a un SUPERADMIN.
+   */
+  async function usuarioGestionable(
+    request: any,
+    reply: any,
+    usuarioId: string
+  ): Promise<boolean> {
+    const target = await prisma.usuario.findUnique({
+      where: { id: usuarioId },
+      include: { sedeRoles: { include: { rol: { select: { nombre: true } } } } },
+    });
+    if (!target) {
+      reply.code(404).send({
+        success: false,
+        error: { message: "Usuario no encontrado" },
+        timestamp: new Date(),
+      });
+      return false;
+    }
+    const context = (request as any).requestCtx;
+    if (context?.rol === "SUPERADMIN") return true;
+    const esSuperadmin = target.sedeRoles.some((sr) => sr.rol.nombre === "SUPERADMIN");
+    const mismaSede = target.sedeRoles.some((sr) => sr.sede_id === context?.sedeId);
+    if (esSuperadmin || !mismaSede) {
+      rechazarSedeAjena(reply);
+      return false;
+    }
+    return true;
   }
 
   function verificarCoordinadorOSuperAdmin(rol: string) {
@@ -23,6 +57,107 @@ export async function adminRouter(fastify: FastifyInstance) {
       throw new Error("Esta acción requiere permisos de superadministrador");
     }
   }
+
+  // ============================================================================
+  // SEDES — solo SUPERADMIN (para escalar a múltiples sedes)
+  // ============================================================================
+
+  /**
+   * GET /api/admin/sedes
+   * Listar todas las sedes — solo SUPERADMIN
+   */
+  fastify.get(
+    "/sedes",
+    { onRequest: [fastify.authenticate] },
+    async (request, reply) => {
+      const rol = getRol(request);
+      verificarSuperAdmin(rol);
+
+      const sedes = await prisma.sede.findMany({
+        orderBy: { nombre: "asc" },
+        include: {
+          _count: { select: { usuarios: true, modulos: true, consultorios: true } },
+        },
+      });
+
+      return reply.send({
+        success: true,
+        data: sedes.map((s) => ({
+          id: s.id,
+          nombre: s.nombre,
+          direccion: s.direccion,
+          ciudad: s.ciudad,
+          activo: s.activo,
+          creado_en: s.creado_en,
+          usuarios: s._count.usuarios,
+          modulos: s._count.modulos,
+          consultorios: s._count.consultorios,
+        })),
+        timestamp: new Date(),
+      });
+    }
+  );
+
+  /**
+   * POST /api/admin/sedes
+   * Crear una nueva sede — solo SUPERADMIN
+   */
+  fastify.post<{ Body: any }>(
+    "/sedes",
+    { onRequest: [fastify.authenticate] },
+    async (request, reply) => {
+      const rol = getRol(request);
+      verificarSuperAdmin(rol);
+
+      const { nombre, direccion, ciudad } = request.body as any;
+      if (!nombre || !String(nombre).trim()) {
+        return reply.code(400).send({
+          success: false,
+          error: { message: "El nombre de la sede es obligatorio" },
+          timestamp: new Date(),
+        });
+      }
+
+      const existente = await prisma.sede.findUnique({ where: { nombre: String(nombre).trim() } });
+      if (existente) {
+        return reply.code(409).send({
+          success: false,
+          error: { message: "Ya existe una sede con ese nombre" },
+          timestamp: new Date(),
+        });
+      }
+
+      const sede = await prisma.sede.create({
+        data: {
+          nombre: String(nombre).trim(),
+          direccion: direccion || null,
+          ciudad: ciudad || null,
+          activo: true,
+        },
+      });
+
+      await AuditLogService.log({
+        usuario_id: (request as any).requestCtx?.usuarioId,
+        sede_id: sede.id,
+        accion: "SEDE_CREADA",
+        entidad: "sede",
+        entidad_id: sede.id,
+        ip_origen: request.ip,
+        user_agent: request.headers["user-agent"],
+        metodo_http: "POST",
+        endpoint_api: "/api/admin/sedes",
+        status_respuesta: 201,
+        datos_despues: { nombre: sede.nombre },
+      });
+
+      return reply.code(201).send({
+        success: true,
+        data: { id: sede.id, nombre: sede.nombre },
+        message: "Sede creada. Ahora puede crear usuarios, módulos y consultorios para ella.",
+        timestamp: new Date(),
+      });
+    }
+  );
 
   // ============================================================================
   // USUARIOS
@@ -42,6 +177,8 @@ export async function adminRouter(fastify: FastifyInstance) {
 
       const context = (request as any).requestCtx;
       const sedeId = (request.query as any).sede_id || context?.sedeId;
+
+      if (!sedeAutorizada(request, sedeId)) return rechazarSedeAjena(reply);
 
       const usuarios = await prisma.usuario.findMany({
         where: sedeId
@@ -114,6 +251,9 @@ export async function adminRouter(fastify: FastifyInstance) {
         });
       }
 
+      // Solo puede crear usuarios en su propia sede (salvo SUPERADMIN)
+      if (!sedeAutorizada(request, sede_id)) return rechazarSedeAjena(reply);
+
       const existing = await prisma.usuario.findUnique({ where: { email } });
       if (existing) {
         return reply.code(409).send({
@@ -162,6 +302,8 @@ export async function adminRouter(fastify: FastifyInstance) {
       const rol = getRol(request);
       verificarCoordinadorOSuperAdmin(rol);
 
+      if (!(await usuarioGestionable(request, reply, request.params.id))) return;
+
       await prisma.usuario.update({
         where: { id: request.params.id },
         data: { estado: "ACTIVO" },
@@ -180,6 +322,8 @@ export async function adminRouter(fastify: FastifyInstance) {
     async (request, reply) => {
       const rol = getRol(request);
       verificarCoordinadorOSuperAdmin(rol);
+
+      if (!(await usuarioGestionable(request, reply, request.params.id))) return;
 
       await prisma.usuario.update({
         where: { id: request.params.id },
@@ -241,6 +385,8 @@ export async function adminRouter(fastify: FastifyInstance) {
       const rol = getRol(request);
       verificarCoordinadorOSuperAdmin(rol);
 
+      if (!(await usuarioGestionable(request, reply, request.params.id))) return;
+
       // Contraseña temporal verdaderamente aleatoria (12 chars base64url)
       const tempPassword = crypto.randomBytes(9).toString("base64url");
       const hash = await bcrypt.hash(tempPassword, 10);
@@ -275,6 +421,8 @@ export async function adminRouter(fastify: FastifyInstance) {
 
       const context = (request as any).requestCtx;
       const sedeId = (request.query as any).sede_id || context?.sedeId;
+
+      if (!sedeAutorizada(request, sedeId)) return rechazarSedeAjena(reply);
 
       const consultorios = await prisma.consultorio.findMany({
         where: sedeId ? { sede_id: sedeId } : undefined,
@@ -323,6 +471,8 @@ export async function adminRouter(fastify: FastifyInstance) {
         });
       }
 
+      if (!sedeAutorizada(request, sedeId)) return rechazarSedeAjena(reply);
+
       // Auto-generar código único
       const count = await prisma.consultorio.count({ where: { sede_id: sedeId } });
       const codigo = `C${String(count + 1).padStart(2, "0")}`;
@@ -357,6 +507,36 @@ export async function adminRouter(fastify: FastifyInstance) {
       verificarCoordinadorOSuperAdmin(rol);
 
       const { usuario_id } = request.body as any;
+
+      const consultorioExistente = await prisma.consultorio.findUnique({
+        where: { id: request.params.id },
+        select: { sede_id: true },
+      });
+      if (!consultorioExistente) {
+        return reply.code(404).send({
+          success: false,
+          error: { message: "Consultorio no encontrado" },
+          timestamp: new Date(),
+        });
+      }
+      if (!sedeAutorizada(request, consultorioExistente.sede_id)) {
+        return rechazarSedeAjena(reply);
+      }
+
+      // El médico asignado debe pertenecer a la sede del consultorio
+      if (usuario_id) {
+        const medico = await prisma.usuario.findUnique({
+          where: { id: usuario_id },
+          include: { sedeRoles: { select: { sede_id: true } } },
+        });
+        if (!medico || !medico.sedeRoles.some((sr) => sr.sede_id === consultorioExistente.sede_id)) {
+          return reply.code(400).send({
+            success: false,
+            error: { message: "El médico seleccionado no pertenece a esta sede" },
+            timestamp: new Date(),
+          });
+        }
+      }
 
       const consultorio = await prisma.consultorio.update({
         where: { id: request.params.id },
@@ -394,6 +574,21 @@ export async function adminRouter(fastify: FastifyInstance) {
         });
       }
 
+      const consultorioExistente = await prisma.consultorio.findUnique({
+        where: { id: request.params.id },
+        select: { sede_id: true },
+      });
+      if (!consultorioExistente) {
+        return reply.code(404).send({
+          success: false,
+          error: { message: "Consultorio no encontrado" },
+          timestamp: new Date(),
+        });
+      }
+      if (!sedeAutorizada(request, consultorioExistente.sede_id)) {
+        return rechazarSedeAjena(reply);
+      }
+
       const consultorio = await prisma.consultorio.update({
         where: { id: request.params.id },
         data: { estado: estado as any },
@@ -420,7 +615,7 @@ export async function adminRouter(fastify: FastifyInstance) {
       // Verificar que no tenga turno activo
       const consultorio = await prisma.consultorio.findUnique({
         where: { id: request.params.id },
-        select: { turno_actual_id: true, nombre: true },
+        select: { turno_actual_id: true, nombre: true, sede_id: true },
       });
 
       if (!consultorio) {
@@ -428,6 +623,10 @@ export async function adminRouter(fastify: FastifyInstance) {
           success: false,
           error: { message: "Consultorio no encontrado" },
         });
+      }
+
+      if (!sedeAutorizada(request, consultorio.sede_id)) {
+        return rechazarSedeAjena(reply);
       }
 
       if (consultorio.turno_actual_id) {
@@ -492,6 +691,8 @@ export async function adminRouter(fastify: FastifyInstance) {
       const context = (request as any).requestCtx;
       const sedeId = (request.query as any).sede_id || context?.sedeId;
 
+      if (!sedeAutorizada(request, sedeId)) return rechazarSedeAjena(reply);
+
       const modulos = await prisma.moduloAdmision.findMany({
         where: sedeId ? { sede_id: sedeId } : undefined,
         orderBy: { numero: "asc" },
@@ -521,6 +722,8 @@ export async function adminRouter(fastify: FastifyInstance) {
           error: { message: "Se requiere sede_id" },
         });
       }
+
+      if (!sedeAutorizada(request, sede_id)) return rechazarSedeAjena(reply);
 
       // Calcular siguiente número
       const ultimo = await prisma.moduloAdmision.findFirst({
@@ -567,6 +770,21 @@ export async function adminRouter(fastify: FastifyInstance) {
         });
       }
 
+      const moduloExistente = await prisma.moduloAdmision.findUnique({
+        where: { id: request.params.id },
+        select: { sede_id: true },
+      });
+      if (!moduloExistente) {
+        return reply.code(404).send({
+          success: false,
+          error: { message: "Módulo no encontrado" },
+          timestamp: new Date(),
+        });
+      }
+      if (!sedeAutorizada(request, moduloExistente.sede_id)) {
+        return rechazarSedeAjena(reply);
+      }
+
       const modulo = await prisma.moduloAdmision.update({
         where: { id: request.params.id },
         data: {
@@ -591,7 +809,7 @@ export async function adminRouter(fastify: FastifyInstance) {
 
       const modulo = await prisma.moduloAdmision.findUnique({
         where: { id: request.params.id },
-        select: { turno_actual_id: true, nombre: true },
+        select: { turno_actual_id: true, nombre: true, sede_id: true },
       });
 
       if (!modulo) {
@@ -599,6 +817,10 @@ export async function adminRouter(fastify: FastifyInstance) {
           success: false,
           error: { message: "Módulo no encontrado" },
         });
+      }
+
+      if (!sedeAutorizada(request, modulo.sede_id)) {
+        return rechazarSedeAjena(reply);
       }
 
       if (modulo.turno_actual_id) {
@@ -654,7 +876,7 @@ export async function adminRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/historial/:sedeId",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       const rol = getRol(request);
       verificarCoordinadorOSuperAdmin(rol);
@@ -746,7 +968,7 @@ export async function adminRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/turnos-hoy/:sedeId",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       const rol = getRol(request);
       verificarCoordinadorOSuperAdmin(rol);

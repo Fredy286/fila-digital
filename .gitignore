@@ -36,6 +36,9 @@ query_temp.js
 # Prisma (el cliente se regenera con `prisma generate`)
 # backend/node_modules/.prisma queda cubierto por node_modules/
 
+# Archivos subidos por los usuarios (videos de anuncios TV)
+backend/uploads/
+
 # Sistema operativo
 .DS_Store
 Thumbs.db

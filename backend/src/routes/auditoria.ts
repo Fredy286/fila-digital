@@ -1,9 +1,10 @@
-﻿// backend/src/routes/auditoria.ts
+// backend/src/routes/auditoria.ts
 // Rutas de auditoría y cumplimiento HABEAS DATA
 
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { AuditLogService } from "../services/auditLogService";
 import { prisma } from "../lib/prisma";
+import { requireSedeAccess } from "../middleware";
 
 export async function auditRouter(fastify: FastifyInstance) {
   /**
@@ -16,7 +17,7 @@ export async function auditRouter(fastify: FastifyInstance) {
     Querystring: { pagina?: string; por_pagina?: string; accion?: string };
   }>(
     "/:sedeId/logs",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const context = (request as any).requestCtx;
@@ -86,7 +87,7 @@ export async function auditRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string; turnoId: string } }>(
     "/:sedeId/turno/:turnoId",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const context = (request as any).requestCtx;
@@ -119,7 +120,7 @@ export async function auditRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string; usuarioId: string } }>(
     "/:sedeId/usuario/:usuarioId",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const context = (request as any).requestCtx;
@@ -156,7 +157,7 @@ export async function auditRouter(fastify: FastifyInstance) {
     Querystring: { fecha_desde?: string; fecha_hasta?: string };
   }>(
     "/:sedeId/reporte",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const context = (request as any).requestCtx;
@@ -205,7 +206,7 @@ export async function auditRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/anomalias",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const context = (request as any).requestCtx;
@@ -243,7 +244,7 @@ export async function auditRouter(fastify: FastifyInstance) {
    */
   fastify.post<{ Params: { sedeId: string } }>(
     "/:sedeId/exportar",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const context = (request as any).requestCtx;

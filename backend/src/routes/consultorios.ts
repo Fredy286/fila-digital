@@ -5,6 +5,7 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { TurnoService } from "../services/turnoService";
 import { AuditLogService } from "../services/auditLogService";
 import { prisma } from "../lib/prisma";
+import { requireSedeAccess, sedeAutorizada, rechazarSedeAjena } from "../middleware";
 
 export async function consultoriosRouter(fastify: FastifyInstance) {
   /**
@@ -13,7 +14,7 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/pendientes",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const context = (request as any).requestCtx;
@@ -114,6 +115,22 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
     async (request, reply) => {
       try {
         const usuarioId = request.user.sub;
+
+        // El consultorio debe existir y pertenecer a la sede del usuario
+        const consultorioSede = await prisma.consultorio.findUnique({
+          where: { id: request.params.consultorioId },
+          select: { sede_id: true },
+        });
+        if (!consultorioSede) {
+          return reply.code(404).send({
+            success: false,
+            error: { message: "Consultorio no encontrado" },
+            timestamp: new Date(),
+          });
+        }
+        if (!sedeAutorizada(request, consultorioSede.sede_id)) {
+          return rechazarSedeAjena(reply);
+        }
 
         // Verificar capacidad: solo 1 paciente activo por consultorio
         const turnoActivo = await prisma.turno.findFirst({
@@ -235,6 +252,10 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
           throw new Error("Turno no encontrado");
         }
 
+        if (!sedeAutorizada(request, turno.sede_id)) {
+          return rechazarSedeAjena(reply);
+        }
+
         // El turno debe pertenecer a este consultorio
         if (turno.consultorio_id !== request.params.consultorioId) {
           return reply.code(400).send({
@@ -332,6 +353,19 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
           throw new Error("Turno no encontrado");
         }
 
+        if (!sedeAutorizada(request, turno.sede_id)) {
+          return rechazarSedeAjena(reply);
+        }
+
+        // El turno debe pertenecer a este consultorio
+        if (turno.consultorio_id !== request.params.consultorioId) {
+          return reply.code(400).send({
+            success: false,
+            error: { code: "TURNO_NO_PERTENECE", message: "El turno no pertenece a este consultorio." },
+            timestamp: new Date(),
+          });
+        }
+
         const turnoActualizado = await TurnoService.cambiarEstado(
           turno.id,
           { nuevo_estado: "COMPLETADO" },
@@ -398,7 +432,7 @@ export async function consultoriosRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId/todos",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const consultorios = await prisma.consultorio.findMany({
