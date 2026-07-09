@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 660" role="img" aria-label="Clínica Piedecuesta S.A. — Primero Piedecuesta, Primero en Salud">
+  <!-- Cruz estilizada -->
+  <rect x="272" y="118" width="112" height="112" fill="#1B75BC"/>
+  <rect x="387" y="233" width="112" height="112" fill="#1B75BC"/>
+  <rect x="272" y="348" width="112" height="112" fill="#1B75BC"/>
+
+  <!-- Nombre (textLength fija el ancho exacto para que nunca se recorte) -->
+  <text x="45" y="338" font-family="'Century Gothic','Futura','Trebuchet MS',Arial,sans-serif" font-size="112" fill="#1c1c1c" textLength="315" lengthAdjust="spacingAndGlyphs">Clínica</text>
+  <text x="510" y="452" font-family="'Century Gothic','Futura','Trebuchet MS',Arial,sans-serif" font-size="112" fill="#1c1c1c" textLength="745" lengthAdjust="spacingAndGlyphs">Piedecuesta S.A.</text>
+
+  <!-- Línea divisoria -->
+  <line x1="40" y1="496" x2="1260" y2="496" stroke="#1c1c1c" stroke-width="6"/>
+
+  <!-- Eslogan -->
+  <text x="60" y="600" font-family="'Segoe Script','Brush Script MT','Lucida Handwriting',cursive" font-size="62" font-style="italic" fill="#1c1c1c" textLength="1140" lengthAdjust="spacingAndGlyphs">Primero Piedecuesta, Primero en Salud</text>
+</svg>

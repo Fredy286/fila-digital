@@ -4,6 +4,7 @@
 import { Server as SocketIOServer } from "socket.io";
 import { FastifyInstance } from "fastify";
 import pino from "pino";
+import { prisma } from "../lib/prisma";
 
 const logger = pino();
 
@@ -161,29 +162,60 @@ export async function setupWebSocket(
 
     /**
      * cliente emite: "tv:conectar"
-     * Se registra como pantalla TV para una sede
+     * Se registra como pantalla TV para una sede. El token de sesión TV se
+     * valida contra la BD: solo un token activo y vigente de ESA sede une el
+     * socket a las salas tv:{sede} y sede:{sede} (aislamiento entre sedes).
      */
-    socket.on("tv:conectar", (data: { token: string; sede_id: string }) => {
-      socket.join(`tv:${data.sede_id}`);
-      logger.info(`📺 Pantalla TV conectada para sede ${data.sede_id}`);
+    socket.on("tv:conectar", async (data: { token: string; sede_id: string }) => {
+      try {
+        if (!data?.token || !data?.sede_id) return;
+        const sesion = await prisma.sesionTV.findUnique({
+          where: { token: data.token },
+        });
+        const valida =
+          !!sesion &&
+          sesion.activo &&
+          sesion.sede_id === data.sede_id &&
+          (!sesion.expira_en || sesion.expira_en >= new Date());
+        if (!valida) {
+          logger.warn(`📺 tv:conectar rechazado para sede ${data.sede_id} (token inválido)`);
+          return;
+        }
 
-      // Confirmar al cliente
-      socket.emit("tv:conectado", {
-        tipo: "tv:conectado",
-        timestamp: new Date(),
-      });
+        socket.join(`tv:${data.sede_id}`);
+        // La TV también necesita los eventos generales de la sede
+        // (turno:estado_cambio) para refrescar sus paneles.
+        socket.join(`sede:${data.sede_id}`);
+        logger.info(`📺 Pantalla TV conectada para sede ${data.sede_id}`);
+
+        // Confirmar al cliente
+        socket.emit("tv:conectado", {
+          tipo: "tv:conectado",
+          timestamp: new Date(),
+        });
+      } catch (error) {
+        logger.error({ err: error }, "Error validando tv:conectar");
+      }
     });
 
     /**
      * cliente emite: "join:sede"
-     * Permite que la pantalla TV pública (sin auth) reciba los eventos
-     * turno:estado_cambio / turno:nuevo que se emiten a la sala sede:{id}.
+     * Solo usuarios AUTENTICADOS de esa sede (o SUPERADMIN) pueden unirse a la
+     * sala sede:{id}. La pantalla TV pública se une vía tv:conectar (validado
+     * por token). Esto evita que un cliente cualquiera espíe otra sede.
      */
     socket.on("join:sede", (sedeId: string) => {
-      if (sedeId) {
-        socket.join(`sede:${sedeId}`);
-        logger.info(`📡 Cliente ${socket.id} unido a sede ${sedeId}`);
+      if (!sedeId) return;
+      const esAutenticado = socket.data.tipo === "autenticado";
+      const autorizado =
+        esAutenticado &&
+        (socket.data.rol === "SUPERADMIN" || socket.data.sedeId === sedeId);
+      if (!autorizado) {
+        logger.warn(`📡 join:sede rechazado para ${socket.id} (sede ${sedeId})`);
+        return;
       }
+      socket.join(`sede:${sedeId}`);
+      logger.info(`📡 Cliente ${socket.id} unido a sede ${sedeId}`);
     });
 
     // ========================================================================

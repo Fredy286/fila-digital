@@ -310,18 +310,22 @@ export const requirePermission = (permission: string) => {
 // ============================================================================
 
 /**
- * Middleware que verifica que el usuario tiene acceso a la sede solicitada
+ * Middleware que verifica que el usuario tiene acceso a la sede solicitada.
+ * Lee el identificador de sede de params.sedeId, query.sedeId o query.sede_id.
+ * Si la request no trae sede (p. ej. listados que usan la sede del contexto),
+ * no bloquea: el handler debe usar context.sedeId como valor por defecto.
  */
 export const requireSedeAccess = async (
   request: FastifyRequest,
   reply: FastifyReply
 ) => {
   await requireAuth(request, reply);
+  if (reply.sent) return;
 
   const context = (request as any).requestCtx as RequestContext | undefined;
   const params = request.params as any;
   const query = request.query as any;
-  const sedeId = params?.sedeId || query?.sedeId;
+  const sedeId = params?.sedeId || query?.sedeId || query?.sede_id;
 
   if (!context) {
     return reply.code(401).send({
@@ -337,17 +341,44 @@ export const requireSedeAccess = async (
   }
 
   // Verificar que el usuario tiene acceso a esta sede
-  if (context.sedeId && context.sedeId !== sedeId) {
+  if (sedeId && context.sedeId !== sedeId) {
     return reply.code(403).send({
       success: false,
       error: {
         code: "FORBIDDEN",
-        message: "No tiene acceso a esta sede",
+        message: "No tiene acceso a los datos de esta sede",
       },
       timestamp: new Date(),
     });
   }
 };
+
+/**
+ * Verifica en el handler si el usuario puede operar sobre un recurso que
+ * pertenece a `sedeId` (turno, consultorio, módulo, video, etc.).
+ * SUPERADMIN accede a todo; el resto solo a recursos de su propia sede.
+ */
+export function sedeAutorizada(
+  request: FastifyRequest,
+  sedeId?: string | null
+): boolean {
+  const context = (request as any).requestCtx as RequestContext | undefined;
+  if (!context) return false;
+  if (context.rol === "SUPERADMIN") return true;
+  return !!context.sedeId && !!sedeId && context.sedeId === sedeId;
+}
+
+/** Respuesta 403 estándar cuando el recurso pertenece a otra sede */
+export function rechazarSedeAjena(reply: FastifyReply) {
+  return reply.code(403).send({
+    success: false,
+    error: {
+      code: "FORBIDDEN",
+      message: "No tiene acceso a los datos de esta sede",
+    },
+    timestamp: new Date(),
+  });
+}
 
 // ============================================================================
 // MIDDLEWARE DE ROLES

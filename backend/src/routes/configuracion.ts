@@ -5,6 +5,7 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { AuditLogService } from "../services/auditLogService";
 import { prisma } from "../lib/prisma";
 import { ClasificadorTurno } from "../services/clasificadorTurno";
+import { requireSedeAccess } from "../middleware";
 
 export async function configRouter(fastify: FastifyInstance) {
   /**
@@ -51,6 +52,7 @@ export async function configRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string } }>(
     "/:sedeId",
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const configuraciones = await prisma.configuracionSede.findMany({
@@ -97,6 +99,7 @@ export async function configRouter(fastify: FastifyInstance) {
    */
   fastify.get<{ Params: { sedeId: string; clave: string } }>(
     "/:sedeId/:clave",
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const config = await prisma.configuracionSede.findUnique({
@@ -150,7 +153,7 @@ export async function configRouter(fastify: FastifyInstance) {
    */
   fastify.patch<{ Params: { sedeId: string; clave: string }; Body: any }>(
     "/:sedeId/:clave",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const context = (request as any).requestCtx;
@@ -252,7 +255,7 @@ export async function configRouter(fastify: FastifyInstance) {
    */
   fastify.post<{ Params: { sedeId: string } }>(
     "/:sedeId/cerrar-sistema",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const context = (request as any).requestCtx;
@@ -328,7 +331,7 @@ export async function configRouter(fastify: FastifyInstance) {
    */
   fastify.post<{ Params: { sedeId: string } }>(
     "/:sedeId/abrir-sistema",
-    { onRequest: [fastify.authenticate] },
+    { onRequest: [fastify.authenticate, requireSedeAccess] },
     async (request, reply) => {
       try {
         const context = (request as any).requestCtx;

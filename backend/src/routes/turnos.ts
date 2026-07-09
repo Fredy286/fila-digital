@@ -13,8 +13,36 @@ import {
 } from "../schemas/validation";
 import { AuditLogService } from "../services/auditLogService";
 import { prisma } from "../lib/prisma";
+import { sedeAutorizada, rechazarSedeAjena } from "../middleware";
 
 export async function turnosRouter(fastify: FastifyInstance) {
+  /**
+   * Verifica que el turno existe y pertenece a la sede del usuario.
+   * Devuelve la sede del turno, o null si ya se respondió 404/403.
+   */
+  async function verificarTurnoDeSede(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    turnoId: string
+  ): Promise<{ sede_id: string } | null> {
+    const turno = await prisma.turno.findUnique({
+      where: { id: turnoId },
+      select: { sede_id: true },
+    });
+    if (!turno) {
+      reply.code(404).send({
+        success: false,
+        error: { message: "Turno no encontrado" },
+        timestamp: new Date(),
+      });
+      return null;
+    }
+    if (!sedeAutorizada(request, turno.sede_id)) {
+      rechazarSedeAjena(reply);
+      return null;
+    }
+    return turno;
+  }
   /**
    * POST /api/turnos
    * Crear nuevo turno (desde formulario de paciente)
@@ -137,6 +165,8 @@ export async function turnosRouter(fastify: FastifyInstance) {
       try {
         const usuarioId = request.user.sub;
         const context = (request as any).requestCtx;
+
+        if (!(await verificarTurnoDeSede(request, reply, request.params.id))) return;
 
         // Validar datos
         const datos = cambiarEstadoTurnoSchema.parse(request.body);
@@ -290,6 +320,9 @@ export async function turnosRouter(fastify: FastifyInstance) {
         const usuarioId = request.user.sub;
         const context = (request as any).requestCtx;
 
+        const turnoSede = await verificarTurnoDeSede(request, reply, request.params.id);
+        if (!turnoSede) return;
+
         // Validar datos
         const datos = derivarTurnoSchema.parse(request.body);
 
@@ -299,6 +332,15 @@ export async function turnosRouter(fastify: FastifyInstance) {
           return reply.code(400).send({
             success: false,
             error: { message: "El consultorio seleccionado no tiene médico asignado. Asigne un médico antes de derivar pacientes." },
+            timestamp: new Date(),
+          });
+        }
+
+        // El consultorio destino debe ser de la misma sede del turno
+        if (consultorioTarget.sede_id !== turnoSede.sede_id) {
+          return reply.code(400).send({
+            success: false,
+            error: { message: "El consultorio pertenece a otra sede" },
             timestamp: new Date(),
           });
         }
@@ -359,6 +401,8 @@ export async function turnosRouter(fastify: FastifyInstance) {
       try {
         const usuarioId = request.user.sub;
 
+        if (!(await verificarTurnoDeSede(request, reply, request.params.id))) return;
+
         // Validar datos
         const datos = reasignarTurnoSchema.parse(request.body);
 
@@ -414,6 +458,8 @@ export async function turnosRouter(fastify: FastifyInstance) {
     async (request, reply) => {
       try {
         const usuarioId = request.user.sub;
+
+        if (!(await verificarTurnoDeSede(request, reply, request.params.id))) return;
 
         // Validar datos
         const datos = devolverTurnoSchema.parse(request.body);
@@ -471,6 +517,8 @@ export async function turnosRouter(fastify: FastifyInstance) {
       try {
         const usuarioId = request.user.sub;
 
+        if (!(await verificarTurnoDeSede(request, reply, request.params.id))) return;
+
         // Cancelar
         const turno = await TurnoService.cancelar(request.params.id, usuarioId);
 
@@ -524,6 +572,9 @@ export async function turnosRouter(fastify: FastifyInstance) {
         });
         if (!turno) {
           return reply.code(404).send({ success: false, error: { message: "Turno no encontrado" }, timestamp: new Date() });
+        }
+        if (!sedeAutorizada(request, turno.sede_id)) {
+          return rechazarSedeAjena(reply);
         }
         if (turno.estado !== "LLAMADO" && turno.estado !== "LLAMADO_CONSULTORIO") {
           return reply.code(400).send({ success: false, error: { message: "El turno no está en estado llamado" }, timestamp: new Date() });

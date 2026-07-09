@@ -205,7 +205,8 @@ export default function ConsultorioPage() {
         <div className="bg-white shadow-sm px-6 py-4">
           <div className="w-full flex justify-between items-center">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-gray-300 rounded-lg flex items-center justify-center text-white font-bold text-lg">C</div>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/logo-icon.svg" alt="Clínica Piedecuesta" className="h-10 w-auto opacity-60" />
               <div>
                 <h1 className="text-xl font-bold text-gray-900">Panel de Consultorio</h1>
                 <p className="text-xs text-gray-500">Sin consultorio activo</p>
@@ -285,9 +286,8 @@ export default function ConsultorioPage() {
       <div className="bg-white shadow-sm px-6 py-4">
         <div className="w-full flex justify-between items-center">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-green-600 rounded-lg flex items-center justify-center text-white font-bold text-lg">
-              C
-            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo-icon.svg" alt="Clínica Piedecuesta" className="h-10 w-auto" />
             <div>
               <h1 className="text-xl font-bold text-gray-900">
                 {pendientes.consultorio?.nombre || "Consultorio"}

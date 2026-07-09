@@ -28,7 +28,8 @@ type Tab =
   | "modulos"
   | "usuarios"
   | "historial"
-  | "analiticas";
+  | "analiticas"
+  | "sedes";
 
 const ESTADO_COLORES: Record<string, string> = {
   EN_ESPERA: "bg-yellow-100 text-yellow-700",
@@ -91,6 +92,20 @@ export default function AdminPage() {
   const [urlCopiada, setUrlCopiada] = useState<string | null>(null);
   const [mostrarQR, setMostrarQR] = useState(false);
 
+  // Videos de anuncios para la TV
+  const [videos, setVideos] = useState<any[]>([]);
+  const [cargandoVideos, setCargandoVideos] = useState(false);
+  const [subiendoVideo, setSubiendoVideo] = useState(false);
+  const [tituloVideo, setTituloVideo] = useState("");
+  const [archivoVideo, setArchivoVideo] = useState<File | null>(null);
+
+  // Sedes (solo SUPERADMIN)
+  const [sedes, setSedes] = useState<any[]>([]);
+  const [cargandoSedes, setCargandoSedes] = useState(false);
+  const [creandoSede, setCreandoSede] = useState(false);
+  const [mostrarCrearSede, setMostrarCrearSede] = useState(false);
+  const [nuevaSede, setNuevaSede] = useState({ nombre: "", direccion: "", ciudad: "" });
+
   // Consultorios
   const [consultorios, setConsultorios] = useState<any[]>([]);
   const [cargandoConsultorios, setCargandoConsultorios] = useState(false);
@@ -110,7 +125,7 @@ export default function AdminPage() {
   const [accionandoUsuario, setAccionandoUsuario] = useState<string | null>(null);
   const [passwordTemporal, setPasswordTemporal] = useState<{ id: string; pass: string } | null>(null);
   const [mostrarCrearUsuario, setMostrarCrearUsuario] = useState(false);
-  const [nuevoUsuario, setNuevoUsuario] = useState({ nombre: "", email: "", password: "", rol_nombre: "ADMISIONES" });
+  const [nuevoUsuario, setNuevoUsuario] = useState({ nombre: "", email: "", password: "", rol_nombre: "ADMISIONES", sede_id: "" });
 
   // Config
   const [config, setConfig] = useState<any>(null);
@@ -170,7 +185,92 @@ export default function AdminPage() {
     finally { setCargandoTv(false); }
   }, [sedeId]);
 
-  useEffect(() => { if (tab === "tv" && sedeId) cargarSesionesTv(); }, [tab, sedeId, cargarSesionesTv]);
+  const cargarVideos = useCallback(async () => {
+    if (!sedeId) return;
+    setCargandoVideos(true);
+    try {
+      const res = await apiClient.listarVideos(sedeId);
+      setVideos(res?.data || []);
+    } catch { setVideos([]); }
+    finally { setCargandoVideos(false); }
+  }, [sedeId]);
+
+  useEffect(() => {
+    if (tab === "tv" && sedeId) {
+      cargarSesionesTv();
+      cargarVideos();
+    }
+  }, [tab, sedeId, cargarSesionesTv, cargarVideos]);
+
+  // ── Sedes (SUPERADMIN) ──
+  const cargarSedes = useCallback(async () => {
+    setCargandoSedes(true);
+    try {
+      const res = await apiClient.listarSedes();
+      setSedes(res?.data || []);
+    } catch { setSedes([]); }
+    finally { setCargandoSedes(false); }
+  }, []);
+
+  useEffect(() => {
+    if (esSuperAdmin && (tab === "sedes" || tab === "usuarios")) cargarSedes();
+  }, [tab, esSuperAdmin, cargarSedes]);
+
+  async function crearSedeNueva(e: React.FormEvent) {
+    e.preventDefault();
+    setCreandoSede(true);
+    try {
+      await apiClient.crearSede({
+        nombre: nuevaSede.nombre.trim(),
+        direccion: nuevaSede.direccion.trim() || undefined,
+        ciudad: nuevaSede.ciudad.trim() || undefined,
+      });
+      setMostrarCrearSede(false);
+      setNuevaSede({ nombre: "", direccion: "", ciudad: "" });
+      await cargarSedes();
+      toast.success("Sede creada. Ahora cree sus usuarios, módulos y consultorios.");
+    } catch (e: any) {
+      toast.error(e?.message || "Error al crear la sede");
+    } finally {
+      setCreandoSede(false);
+    }
+  }
+
+  async function subirVideoAnuncio(e: React.FormEvent) {
+    e.preventDefault();
+    if (!archivoVideo) { toast.error("Seleccione un archivo de video"); return; }
+    setSubiendoVideo(true);
+    try {
+      await apiClient.subirVideo(sedeId, archivoVideo, tituloVideo.trim() || archivoVideo.name);
+      setTituloVideo("");
+      setArchivoVideo(null);
+      const input = document.getElementById("input-video-anuncio") as HTMLInputElement | null;
+      if (input) input.value = "";
+      await cargarVideos();
+      toast.success("Video subido — las pantallas TV lo mostrarán en unos segundos");
+    } catch (e: any) {
+      toast.error(e?.message || "Error al subir el video");
+    } finally {
+      setSubiendoVideo(false);
+    }
+  }
+
+  async function eliminarVideoAnuncio(id: string, titulo: string) {
+    const ok = await confirm({
+      title: "Eliminar video",
+      message: `¿Eliminar el video "${titulo}"? Dejará de mostrarse en las pantallas TV.`,
+      confirmLabel: "Eliminar",
+      variant: "danger",
+    });
+    if (!ok) return;
+    try {
+      await apiClient.eliminarVideo(id);
+      await cargarVideos();
+      toast.success("Video eliminado");
+    } catch (e: any) {
+      toast.error(e?.message || "Error al eliminar el video");
+    }
+  }
 
   async function crearSesionTV() {
     setCargandoTv(true); setTvCreada(null);
@@ -332,9 +432,9 @@ export default function AdminPage() {
     e.preventDefault();
     setAccionandoUsuario("nuevo");
     try {
-      await apiClient.crearUsuario({ ...nuevoUsuario, sede_id: sedeId });
+      await apiClient.crearUsuario({ ...nuevoUsuario, sede_id: nuevoUsuario.sede_id || sedeId });
       setMostrarCrearUsuario(false);
-      setNuevoUsuario({ nombre: "", email: "", password: "", rol_nombre: "ADMISIONES" });
+      setNuevoUsuario({ nombre: "", email: "", password: "", rol_nombre: "ADMISIONES", sede_id: "" });
       await cargarUsuarios();
       toast.success("Usuario creado correctamente");
     } catch (e: any) { toast.error(e?.message || "Error al crear usuario"); }
@@ -490,6 +590,7 @@ export default function AdminPage() {
   }
 
   const frontendUrl = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 
   // Evitar flash de rol incorrecto durante hidratación
   if (!mounted) {
@@ -512,6 +613,7 @@ export default function AdminPage() {
     { id: "config", label: "Configuración", icon: "⚙️" },
   ];
   const TABS_SUPERADMIN: { id: Tab; label: string; icon: string }[] = [
+    { id: "sedes", label: "Sedes", icon: "🏥" },
     { id: "analiticas", label: "Analíticas", icon: "📈" },
   ];
   const TABS = esSuperAdmin ? [...TABS_BASE, ...TABS_SUPERADMIN] : TABS_BASE;
@@ -522,14 +624,13 @@ export default function AdminPage() {
       <div className="bg-white shadow-sm px-6 py-4">
         <div className="w-full flex justify-between items-center">
           <div className="flex items-center gap-3">
-            <div className={`w-10 h-10 rounded-lg flex items-center justify-center text-white font-bold text-sm ${esSuperAdmin ? "bg-purple-700" : "bg-purple-600"}`}>
-              {esSuperAdmin ? "SA" : "CO"}
-            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo-icon.svg" alt="Clínica Piedecuesta" className="h-10 w-auto" />
             <div>
               <h1 className="text-xl font-bold text-gray-900">
                 {esSuperAdmin ? "Panel Superadministrador" : "Panel Coordinador"}
               </h1>
-              <p className="text-xs text-gray-500">Fila Digital · {esSuperAdmin ? "Superadmin" : "Coordinador de sede"}</p>
+              <p className="text-xs text-gray-500">Clínica Piedecuesta · Fila Digital · {esSuperAdmin ? "Superadmin" : "Coordinador de sede"}</p>
             </div>
           </div>
           <div className="flex items-center gap-4">
@@ -625,7 +726,13 @@ export default function AdminPage() {
                   <>
                     {/* Bienvenida del coordinador */}
                     <div className="relative overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-br from-blue-50 via-white to-indigo-50 p-6 md:p-8 mb-6">
-                      <div className="absolute -right-4 -top-6 text-[130px] leading-none opacity-10 select-none pointer-events-none">🏥</div>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src="/logo-icon.svg"
+                        alt=""
+                        aria-hidden="true"
+                        className="hidden sm:block absolute right-8 top-1/2 -translate-y-1/2 h-20 md:h-24 w-auto opacity-[0.14] select-none pointer-events-none"
+                      />
                       <p className="text-blue-600 text-xs font-bold uppercase tracking-widest">Panel de coordinación</p>
                       <h3 className="text-xl md:text-2xl font-black text-gray-800 mt-1">Bienvenido a Fila Digital</h3>
                       <p className="text-gray-600 mt-2 max-w-2xl text-sm md:text-base leading-relaxed">
@@ -809,6 +916,90 @@ export default function AdminPage() {
               )}
             </div>
 
+            {/* ── Videos de anuncios ── */}
+            <div className="mt-6 bg-white rounded-2xl shadow overflow-hidden">
+              <div className="px-6 py-4 bg-gray-50 border-b flex justify-between items-center">
+                <div>
+                  <h3 className="font-bold text-gray-800">📽️ Videos de anuncios</h3>
+                  <p className="text-xs text-gray-500 mt-0.5">Se reproducen en bucle en la mini-pantalla de la TV de la sala de espera</p>
+                </div>
+                <button onClick={cargarVideos} className="text-blue-600 text-sm font-semibold hover:text-blue-700">🔄 Actualizar</button>
+              </div>
+
+              <form onSubmit={subirVideoAnuncio} className="px-6 py-4 border-b bg-blue-50/40">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Título del anuncio</label>
+                    <input
+                      type="text"
+                      value={tituloVideo}
+                      onChange={(e) => setTituloVideo(e.target.value)}
+                      maxLength={120}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                      placeholder="Ej: Campaña de vacunación"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Archivo (MP4/WebM, máx. 100 MB)</label>
+                    <input
+                      id="input-video-anuncio"
+                      type="file"
+                      accept="video/mp4,video/webm,video/ogg"
+                      onChange={(e) => setArchivoVideo(e.target.files?.[0] || null)}
+                      className="w-full text-sm text-gray-600 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-blue-100 file:text-blue-700 file:text-sm file:font-semibold hover:file:bg-blue-200 file:cursor-pointer"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={subiendoVideo || !archivoVideo}
+                    className="px-5 py-2 bg-blue-600 text-white rounded-lg font-semibold text-sm hover:bg-blue-700 disabled:opacity-50 transition"
+                  >
+                    {subiendoVideo ? "Subiendo..." : "⬆️ Subir video"}
+                  </button>
+                </div>
+              </form>
+
+              {cargandoVideos ? (
+                <div className="flex justify-center py-10"><div className="animate-spin rounded-full h-8 w-8 border-4 border-blue-600 border-t-transparent" /></div>
+              ) : videos.length === 0 ? (
+                <div className="p-10 text-center text-gray-400">
+                  <p className="text-3xl mb-2">📽️</p>
+                  <p>No hay videos de anuncios. Suba el primero con el formulario de arriba.</p>
+                </div>
+              ) : (
+                <div className="divide-y">
+                  {videos.map((v: any) => (
+                    <div key={v.id} className="px-6 py-4 flex items-center gap-4">
+                      <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center text-lg shrink-0">🎬</div>
+                      <div className="flex-1 min-w-0">
+                        <p className="font-semibold text-gray-800 text-sm truncate">{v.titulo}</p>
+                        <p className="text-xs text-gray-400">
+                          {v.tamano_mb} MB · {new Date(v.creado_en).toLocaleString("es-CO")}
+                          {v.subido_por ? ` · Subido por ${v.subido_por}` : ""}
+                        </p>
+                      </div>
+                      <div className="flex gap-2 shrink-0">
+                        <a
+                          href={`${apiUrl}${v.url}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs bg-gray-100 text-gray-700 px-3 py-1.5 rounded-lg font-semibold hover:bg-gray-200 transition"
+                        >
+                          ▶ Ver
+                        </a>
+                        <button
+                          onClick={() => eliminarVideoAnuncio(v.id, v.titulo)}
+                          className="text-xs bg-red-100 text-red-700 px-3 py-1.5 rounded-lg font-semibold hover:bg-red-200 transition"
+                        >
+                          🗑 Eliminar
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="mt-6 bg-blue-50 rounded-2xl p-5 border border-blue-200">
               <h3 className="font-bold text-blue-800 mb-2">Cómo configurar la pantalla TV</h3>
               <ol className="text-sm text-blue-700 space-y-1 list-decimal list-inside">
@@ -817,6 +1008,99 @@ export default function AdminPage() {
                 <li>En el televisor, abra el navegador y pegue la URL</li>
                 <li>Active el modo pantalla completa</li>
                 <li>La pantalla se actualiza en tiempo real vía WebSocket</li>
+                <li>Los videos de anuncios se reproducen en la esquina de la pantalla, en silencio</li>
+              </ol>
+            </div>
+          </div>
+        )}
+
+        {/* ── SEDES (solo SUPERADMIN) ── */}
+        {tab === "sedes" && esSuperAdmin && (
+          <div>
+            <div className="flex justify-between items-center mb-6">
+              <div>
+                <h2 className="text-xl font-bold text-gray-800">Sedes de la Clínica Piedecuesta</h2>
+                <p className="text-sm text-gray-500 mt-0.5">Cada sede tiene sus propios usuarios, módulos, consultorios, turnos y pantalla TV — los datos no se mezclan entre sedes.</p>
+              </div>
+              <div className="flex gap-3 shrink-0">
+                <button onClick={cargarSedes} className="px-4 py-2 border border-gray-300 text-gray-600 rounded-lg hover:bg-gray-50 text-sm font-semibold transition">🔄 Actualizar</button>
+                <button onClick={() => setMostrarCrearSede((v) => !v)} className="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 text-sm font-semibold transition">
+                  ➕ Nueva sede
+                </button>
+              </div>
+            </div>
+
+            {mostrarCrearSede && (
+              <form onSubmit={crearSedeNueva} className="bg-white rounded-2xl shadow p-6 mb-6 border-2 border-purple-200">
+                <h3 className="font-bold text-gray-800 mb-4">Nueva sede</h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Nombre *</label>
+                    <input type="text" required value={nuevaSede.nombre} onChange={(e) => setNuevaSede({ ...nuevaSede, nombre: e.target.value })}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="Ej: Clínica Piedecuesta — Sede Norte" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Dirección</label>
+                    <input type="text" value={nuevaSede.direccion} onChange={(e) => setNuevaSede({ ...nuevaSede, direccion: e.target.value })}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="Calle 1 # 2-34" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Ciudad</label>
+                    <input type="text" value={nuevaSede.ciudad} onChange={(e) => setNuevaSede({ ...nuevaSede, ciudad: e.target.value })}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="Piedecuesta" />
+                  </div>
+                </div>
+                <div className="flex gap-3">
+                  <button type="submit" disabled={creandoSede} className="px-5 py-2 bg-purple-600 text-white rounded-lg font-semibold text-sm hover:bg-purple-700 disabled:opacity-50 transition">
+                    {creandoSede ? "Creando..." : "Crear sede"}
+                  </button>
+                  <button type="button" onClick={() => setMostrarCrearSede(false)} className="px-5 py-2 border border-gray-300 text-gray-600 rounded-lg text-sm hover:bg-gray-50 transition">Cancelar</button>
+                </div>
+              </form>
+            )}
+
+            {cargandoSedes ? (
+              <div className="flex justify-center py-10"><div className="animate-spin rounded-full h-8 w-8 border-4 border-purple-600 border-t-transparent" /></div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {sedes.map((s: any) => (
+                  <div key={s.id} className={`bg-white rounded-2xl shadow p-5 border-2 ${s.id === sedeId ? "border-purple-300" : "border-gray-100"}`}>
+                    <div className="flex items-start justify-between mb-2">
+                      <h3 className="font-bold text-gray-900">{s.nombre}</h3>
+                      {s.id === sedeId && (
+                        <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full font-semibold shrink-0">Mi sede</span>
+                      )}
+                    </div>
+                    {(s.direccion || s.ciudad) && (
+                      <p className="text-xs text-gray-500 mb-3">{[s.direccion, s.ciudad].filter(Boolean).join(" · ")}</p>
+                    )}
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="bg-gray-50 rounded-lg py-2">
+                        <p className="text-lg font-bold text-gray-800">{s.usuarios}</p>
+                        <p className="text-[10px] text-gray-400 uppercase">Usuarios</p>
+                      </div>
+                      <div className="bg-gray-50 rounded-lg py-2">
+                        <p className="text-lg font-bold text-gray-800">{s.modulos}</p>
+                        <p className="text-[10px] text-gray-400 uppercase">Módulos</p>
+                      </div>
+                      <div className="bg-gray-50 rounded-lg py-2">
+                        <p className="text-lg font-bold text-gray-800">{s.consultorios}</p>
+                        <p className="text-[10px] text-gray-400 uppercase">Consultorios</p>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-gray-400 mt-3">Creada: {new Date(s.creado_en).toLocaleDateString("es-CO")}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="mt-6 bg-purple-50 rounded-2xl p-5 border border-purple-200">
+              <h3 className="font-bold text-purple-800 mb-2">Cómo poner en marcha una sede nueva</h3>
+              <ol className="text-sm text-purple-700 space-y-1 list-decimal list-inside">
+                <li>Cree la sede con el botón &quot;Nueva sede&quot;</li>
+                <li>En <b>Usuarios</b>, cree el coordinador y el personal seleccionando la sede nueva</li>
+                <li>El coordinador de esa sede inicia sesión y crea sus módulos, consultorios y pantalla TV</li>
+                <li>Cada sede solo ve y gestiona su propia información</li>
               </ol>
             </div>
           </div>
@@ -1030,7 +1314,7 @@ export default function AdminPage() {
                   <div>
                     <label className="block text-xs font-semibold text-gray-600 mb-1">Correo *</label>
                     <input type="email" required value={nuevoUsuario.email} onChange={(e) => setNuevoUsuario({ ...nuevoUsuario, email: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="usuario@famisanar.com.co" />
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="usuario@clinicapiedecuesta.com" />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-gray-600 mb-1">Contraseña inicial *</label>
@@ -1047,6 +1331,19 @@ export default function AdminPage() {
                       <option value="COORDINADOR_SEDE">Coordinador de sede</option>
                     </select>
                   </div>
+                  {esSuperAdmin && sedes.length > 1 && (
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Sede</label>
+                      <select value={nuevoUsuario.sede_id} onChange={(e) => setNuevoUsuario({ ...nuevoUsuario, sede_id: e.target.value })}
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      >
+                        <option value="">Mi sede actual</option>
+                        {sedes.map((s: any) => (
+                          <option key={s.id} value={s.id}>{s.nombre}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
                 <div className="flex gap-3">
                   <button type="submit" disabled={accionandoUsuario === "nuevo"} className="px-5 py-2 bg-purple-600 text-white rounded-lg font-semibold text-sm hover:bg-purple-700 disabled:opacity-50 transition">

@@ -79,6 +79,11 @@ export const apiClient = {
   tvInfo: (token: string) => request(`/api/tv/${token}`),
   tvEventos: (token: string) => request(`/api/tv/${token}/eventos`),
 
+  // ── Admin — Sedes (solo SUPERADMIN) ──
+  listarSedes: () => request("/api/admin/sedes"),
+  crearSede: (data: { nombre: string; direccion?: string; ciudad?: string }) =>
+    request("/api/admin/sedes", { method: "POST", body: JSON.stringify(data) }),
+
   // ── Admin — Usuarios ──
   listarUsuarios: (sedeId?: string) =>
     request(`/api/admin/usuarios${sedeId ? `?sede_id=${sedeId}` : ""}`),
@@ -135,6 +140,29 @@ export const apiClient = {
 
   // ── TV ──
   tvEstadoActual: (token: string) => request(`/api/tv/${token}/estado-actual`),
+
+  // ── Videos de anuncios TV ──
+  listarVideos: (sedeId: string) => request(`/api/videos/${sedeId}`),
+  eliminarVideo: (videoId: string) =>
+    request(`/api/videos/${videoId}`, { method: "DELETE" }),
+  videosTV: (token: string) => request(`/api/videos/tv/${token}`),
+  // La subida usa FormData: no se debe fijar Content-Type manualmente
+  subirVideo: async (sedeId: string, archivo: File, titulo: string) => {
+    const token = getToken();
+    const form = new FormData();
+    form.append("titulo", titulo);
+    form.append("archivo", archivo);
+    const res = await fetch(`${API_URL}/api/videos/${sedeId}`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: form,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(body?.error?.message || `Error ${res.status}`);
+    }
+    return body;
+  },
 
   // ── Admisiones — Cola de citas ──
   getColaCitas: (sedeId: string) =>

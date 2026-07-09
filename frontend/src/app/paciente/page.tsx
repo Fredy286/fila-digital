@@ -269,11 +269,8 @@ export default function PacientePage() {
       </div>
 
       <div className="text-center mb-6 relative">
-        <div className="w-14 h-14 bg-blue-100 rounded-2xl flex items-center justify-center mx-auto mb-3">
-          <svg className="w-7 h-7 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-          </svg>
-        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.svg" alt="Clínica Piedecuesta" className="h-20 w-auto mx-auto mb-3" />
         <h1 className="text-gray-900 font-bold text-xl">Solicitud de atención</h1>
         <p className="text-gray-500 text-sm mt-0.5">{sedeName}</p>
       </div>
